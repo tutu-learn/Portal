@@ -11,7 +11,7 @@ path = "src/main.rs"
 error       = { workspace = true }
 config      = { workspace = true }
 orm         = { workspace = true }
-sql-translator = { path = "../crates/sql-translator" }
+sql-translator = { path = "../crates/sql-translator", version = "0.1" }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 tokio       = { workspace = true }
