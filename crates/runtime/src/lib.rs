@@ -54,6 +54,12 @@ pub async fn run_with_config(
     let rust_app_registry = rust_apps::registry_from(apps);
     info!("loaded {} rust app(s)", rust_app_registry.apps().len());
 
+    // Register app-declared DB domains before connecting pools so their files
+    // are opened (and migrated) with the rest of the site's domains.
+    if let Err(e) = rust_app_registry.register_db_domains() {
+        error!("failed to register app db domains: {}", e);
+    }
+
     // Connect DB pools for all sites. Each site gets a DomainPools bundle:
     // core (site.db) plus optional sharded domains (k8s.db, telemetry.db,
     // state.db) when KIFF_SQLITE_SHARDED=1.

@@ -52,13 +52,8 @@ impl Default for ConnectionOptions {
 
 impl ConnectionOptions {
     fn for_domain(domain: DbDomain) -> Self {
-        let suffix = match domain {
-            DbDomain::Core => "CORE",
-            DbDomain::K8s => "K8S",
-            DbDomain::Telemetry => "TELEMETRY",
-            DbDomain::State => "STATE",
-            DbDomain::History => "HISTORY",
-        };
+        let suffix = domain.env_suffix();
+        let (default_max, busy_secs, acquire_secs) = domain.default_tuning();
 
         let max_connections = std::env::var(format!("KIFF_SQLITE_MAX_CONNECTIONS_{}", suffix))
             .ok()
@@ -68,22 +63,7 @@ impl ConnectionOptions {
                     .ok()
                     .and_then(|s| s.parse().ok())
             })
-            .unwrap_or_else(|| match domain {
-                DbDomain::Core => 8,
-                DbDomain::K8s => 12,
-                DbDomain::Telemetry => 8,
-                DbDomain::State => 6,
-                // Append-only audit trail: low write rate, small pool.
-                DbDomain::History => 4,
-            });
-
-        let (busy_secs, acquire_secs) = match domain {
-            DbDomain::Core => (10, 30),
-            DbDomain::K8s => (30, 60),
-            DbDomain::Telemetry => (15, 45),
-            DbDomain::State => (10, 30),
-            DbDomain::History => (10, 30),
-        };
+            .unwrap_or(default_max);
 
         Self {
             max_connections,
@@ -219,6 +199,11 @@ impl DatabasePool {
     /// other code that needs to operate on every domain.
     pub fn domain_pools(&self) -> Arc<DomainPools> {
         Arc::clone(&self.pools)
+    }
+
+    /// Clone of the raw `SqlitePool` for this handle's domain (crate-internal).
+    pub(crate) fn raw_pool(&self) -> sqlx::SqlitePool {
+        self.pools.raw_pool_for(self.domain)
     }
 
     fn pool(&self) -> sqlx::SqlitePool {
@@ -921,22 +906,13 @@ impl DatabasePool {
     /// without forcing every call site to call `for_table` explicitly.
     fn routed_for_sql(&self, sql: &str) -> Self {
         let mut domains: Vec<DbDomain> = Vec::new();
-        let mut chars = sql.char_indices().peekable();
-        while let Some((start, ch)) = chars.next() {
-            if ch != '"' {
+        let mut touches_pending = false;
+        for name in quoted_names(sql) {
+            if name.starts_with("sqlite_") {
                 continue;
             }
-            let mut end = None;
-            while let Some((i, c)) = chars.next() {
-                if c == '"' {
-                    end = Some(i);
-                    break;
-                }
-            }
-            let Some(end) = end else { continue };
-            let name = &sql[start + 1..end];
-            if name.is_empty() || name.starts_with("sqlite_") {
-                continue;
+            if crate::domain::is_move_pending(name) {
+                touches_pending = true;
             }
             let domain = DbDomain::for_table(name);
             if domain != DbDomain::Core && !domains.contains(&domain) {
@@ -945,6 +921,9 @@ impl DatabasePool {
         }
 
         match domains.as_slice() {
+            // A table whose move is still in flight lives in core, even if the
+            // handle's default domain is something else.
+            [] if touches_pending => self.with_domain(DbDomain::Core),
             [] => self.clone(),
             [domain] => self.with_domain(*domain),
             [domain, ..] => {
@@ -960,32 +939,92 @@ impl DatabasePool {
         }
     }
 
+    /// True when a "no such table" failure should be retried because the
+    /// table's physical location changed (or is changing) under us: a table
+    /// move cut over between routing the statement and running it.
+    fn should_reroute(&self, sql: &str, used: DbDomain, err: &sqlx::Error, attempt: u32) -> bool {
+        const MAX_ATTEMPTS: u32 = 8;
+        if attempt >= MAX_ATTEMPTS {
+            return false;
+        }
+        let missing = matches!(err, sqlx::Error::Database(e) if e.message().contains("no such table"));
+        if !missing {
+            return false;
+        }
+        self.routed_for_sql(sql).domain != used
+            || quoted_names(sql).any(crate::domain::is_move_pending)
+    }
+
     async fn query_raw(
         &self,
         sql: &str,
         params: Vec<Value>,
     ) -> Result<Vec<HashMap<String, Value>>> {
-        let pool = self.routed_for_sql(sql);
-        let mut query = sqlx::query(sql);
-        for p in &params {
-            query = bind_sqlite(query, p);
+        let mut attempt = 0u32;
+        loop {
+            let pool = self.routed_for_sql(sql);
+            let mut query = sqlx::query(sql);
+            for p in &params {
+                query = bind_sqlite(query, p);
+            }
+            match query.fetch_all(&pool.pool()).await {
+                Ok(rows) => return Ok(rows.into_iter().map(row_to_map_sqlite).collect()),
+                Err(e) if self.should_reroute(sql, pool.domain, &e, attempt) => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(25 * attempt as u64)).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        let rows = query.fetch_all(&pool.pool()).await?;
-        Ok(rows.into_iter().map(row_to_map_sqlite).collect())
     }
 
     async fn execute_raw(&self, sql: &str, params: Vec<Value>) -> Result<()> {
-        let pool = self.routed_for_sql(sql);
-        let mut query = sqlx::query(sql);
-        for p in &params {
-            query = bind_sqlite(query, p);
+        let mut attempt = 0u32;
+        loop {
+            let pool = self.routed_for_sql(sql);
+            let mut query = sqlx::query(sql);
+            for p in &params {
+                query = bind_sqlite(query, p);
+            }
+            match query.execute(&pool.pool()).await {
+                Ok(_) => return Ok(()),
+                // A statement that failed with "no such table" changed nothing,
+                // so re-running it against the table's new home is safe.
+                Err(e) if self.should_reroute(sql, pool.domain, &e, attempt) => {
+                    attempt += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(25 * attempt as u64)).await;
+                }
+                Err(e) => return Err(e.into()),
+            }
         }
-        query.execute(&pool.pool()).await?;
-        Ok(())
     }
 }
 
-fn table_name(doctype: &str) -> String {
+/// Names inside double quotes in `sql`, in order.
+fn quoted_names(sql: &str) -> impl Iterator<Item = &str> {
+    let mut out = Vec::new();
+    let mut chars = sql.char_indices();
+    while let Some((start, ch)) = chars.next() {
+        if ch != '"' {
+            continue;
+        }
+        let mut end = None;
+        for (i, c) in chars.by_ref() {
+            if c == '"' {
+                end = Some(i);
+                break;
+            }
+        }
+        let Some(end) = end else { break };
+        let name = &sql[start + 1..end];
+        if !name.is_empty() {
+            out.push(name);
+        }
+    }
+    out.into_iter()
+}
+
+pub(crate) fn table_name(doctype: &str) -> String {
     let name = doctype.to_lowercase().replace(" ", "_");
     name.strip_prefix("tab").unwrap_or(&name).to_string()
 }
@@ -1139,6 +1178,402 @@ mod tests {
     use super::*;
     use crate::domain::DbDomain;
     use std::sync::Arc;
+
+    #[test]
+    fn custom_domain_registration_and_routing() {
+        use crate::domain::{register_domain, register_from_doctype_json, DomainSpec};
+
+        let d = register_domain(DomainSpec::new("Billing_Test").table_prefix("billtest_")).unwrap();
+        assert_eq!(d.file_name(), "billing_test.db");
+        assert_eq!(DbDomain::for_table("BillTest_Invoice"), d);
+        // Idempotent.
+        assert_eq!(register_domain(DomainSpec::new("billing_test")).unwrap(), d);
+        // Built-in names and bad names are rejected.
+        assert!(register_domain(DomainSpec::new("k8s")).is_err());
+        assert!(register_domain(DomainSpec::new("bad/name")).is_err());
+        // Built-in routing is unchanged.
+        assert_eq!(DbDomain::for_table("k8s_cluster"), DbDomain::K8s);
+        assert_eq!(DbDomain::for_table("user"), DbDomain::Core);
+
+        // Doctype-level opt-in, including an implicit domain.
+        register_from_doctype_json("Ledger Entry Test", r#"{"db_domain":"ledger_test"}"#);
+        let routed = DbDomain::for_table(&table_name("Ledger Entry Test"));
+        assert_eq!(routed.file_name(), "ledger_test.db");
+    }
+
+    #[tokio::test]
+    async fn custom_domain_gets_its_own_file_when_sharded() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let d = register_domain(DomainSpec::new("shard_ext").table_prefix("shardext_")).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+        core.for_table("shardext_a")
+            .execute_sql("CREATE TABLE \"shardext_a\" (name TEXT)", vec![])
+            .await
+            .unwrap();
+        assert!(dir.path().join("shard_ext.db").exists());
+        let in_core = core
+            .execute_sql(
+                "SELECT name FROM sqlite_master WHERE name = 'shardext_a'",
+                vec![],
+            )
+            .await
+            .unwrap();
+        assert!(in_core.is_empty());
+        let _ = d;
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    #[tokio::test]
+    async fn assigning_table_to_domain_moves_existing_data() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+
+        // Table created while it still belongs to core (before registration).
+        core.execute_sql(
+            "CREATE TABLE \"movetest_item\" (name TEXT PRIMARY KEY, qty INTEGER)",
+            vec![],
+        )
+        .await
+        .unwrap();
+        core.execute_sql("CREATE INDEX idx_movetest_qty ON \"movetest_item\"(qty)", vec![])
+            .await
+            .unwrap();
+        core.execute_sql("INSERT INTO \"movetest_item\" VALUES ('a', 1), ('b', 2)", vec![])
+            .await
+            .unwrap();
+
+        // Now assign it to a new domain and let the ORM move it.
+        register_domain(DomainSpec::new("move_ext").table_prefix("movetest_")).unwrap();
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+
+        let in_core = core
+            .execute_sql("SELECT name FROM sqlite_master WHERE name = 'movetest_item'", vec![])
+            .await
+            .unwrap();
+        assert!(in_core.is_empty(), "table must leave site.db");
+
+        let rows = core
+            .for_table("movetest_item")
+            .execute_sql("SELECT name, qty FROM \"movetest_item\" ORDER BY name", vec![])
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(dir.path().join("move_ext.db").exists());
+
+        let idx = core
+            .for_table("movetest_item")
+            .execute_sql(
+                "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_movetest_qty'",
+                vec![],
+            )
+            .await
+            .unwrap();
+        assert_eq!(idx.len(), 1);
+
+        // Idempotent: a second pass changes nothing.
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    #[tokio::test]
+    async fn move_merges_into_populated_target_newer_modified_wins() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+        let ddl = "CREATE TABLE \"mergetest_doc\" (name TEXT PRIMARY KEY, modified TEXT, v TEXT)";
+
+        core.execute_sql(ddl, vec![]).await.unwrap();
+        core.execute_sql(
+            "INSERT INTO \"mergetest_doc\" VALUES \
+             ('core_only','2024-01-01','c'), ('older_in_core','2024-01-01','core'), ('newer_in_core','2024-03-01','core')",
+            vec![],
+        )
+        .await
+        .unwrap();
+
+        register_domain(DomainSpec::new("merge_ext").table_prefix("mergetest_")).unwrap();
+        pools.ensure_all_domains().await.unwrap();
+        // Pre-existing populated copy in the target file.
+        let target = pools.pool_for(DbDomain::Custom("merge_ext"));
+        target.execute_sql(ddl, vec![]).await.unwrap();
+        target
+            .execute_sql(
+                "INSERT INTO \"mergetest_doc\" VALUES \
+                 ('domain_only','2024-02-01','d'), ('older_in_core','2024-02-01','domain'), ('newer_in_core','2024-02-01','domain')",
+                vec![],
+            )
+            .await
+            .unwrap();
+
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+
+        let rows = core
+            .for_table("mergetest_doc")
+            .execute_sql("SELECT name, v FROM \"mergetest_doc\" ORDER BY name", vec![])
+            .await
+            .unwrap();
+        let got: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| (r["name"].as_str().unwrap().into(), r["v"].as_str().unwrap().into()))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                ("core_only".into(), "c".into()),
+                ("domain_only".into(), "d".into()),
+                ("newer_in_core".into(), "core".into()),
+                ("older_in_core".into(), "domain".into()),
+            ]
+        );
+        let gone = core
+            .execute_sql("SELECT name FROM sqlite_master WHERE name = 'mergetest_doc'", vec![])
+            .await
+            .unwrap();
+        assert!(gone.is_empty());
+        assert!(!crate::domain::is_move_pending("mergetest_doc"));
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    #[tokio::test]
+    async fn changes_are_tracked_and_replayed_until_moved() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+
+        core.execute_sql(
+            "CREATE TABLE \"tracktest_doc\" (name TEXT PRIMARY KEY, modified TEXT, v TEXT)",
+            vec![],
+        )
+        .await
+        .unwrap();
+        core.execute_sql("INSERT INTO \"tracktest_doc\" VALUES ('a','1','x'),('b','1','x')", vec![])
+            .await
+            .unwrap();
+
+        let d = register_domain(DomainSpec::new("track_ext").table_prefix("tracktest_")).unwrap();
+
+        // Simulate a move that fails after tracking is installed: make the
+        // domain table incompatible so the bulk copy errors out.
+        pools.ensure_all_domains().await.unwrap();
+        let target = pools.pool_for(d);
+        target
+            .execute_sql("CREATE VIEW \"tracktest_doc\" AS SELECT 1 AS name", vec![])
+            .await
+            .unwrap();
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+
+        // Move failed: table stays in core, pending, and routes to core.
+        assert!(crate::domain::is_move_pending("tracktest_doc"));
+        assert_eq!(DbDomain::for_table("tracktest_doc"), DbDomain::Core);
+        let still = core
+            .execute_sql("SELECT name FROM sqlite_master WHERE name = 'tracktest_doc'", vec![])
+            .await
+            .unwrap();
+        assert_eq!(still.len(), 1);
+
+        // Writes while pending are captured by the triggers.
+        core.for_table("tracktest_doc")
+            .execute_sql("INSERT INTO \"tracktest_doc\" VALUES ('c','2','new')", vec![])
+            .await
+            .unwrap();
+        core.for_table("tracktest_doc")
+            .execute_sql("UPDATE \"tracktest_doc\" SET v='y', modified='2' WHERE name='a'", vec![])
+            .await
+            .unwrap();
+        core.for_table("tracktest_doc")
+            .execute_sql("DELETE FROM \"tracktest_doc\" WHERE name='b'", vec![])
+            .await
+            .unwrap();
+        let logged = core
+            .execute_sql("SELECT DISTINCT pk FROM __kiff_move_log WHERE table_name='tracktest_doc'", vec![])
+            .await
+            .unwrap();
+        assert_eq!(logged.len(), 3);
+        let state = core
+            .execute_sql("SELECT status FROM __kiff_table_moves WHERE table_name='tracktest_doc'", vec![])
+            .await
+            .unwrap();
+        assert_eq!(state[0]["status"], "pending");
+
+        // Fix the obstruction; the next sync retries and replays everything.
+        sqlx::query("DROP VIEW \"tracktest_doc\"").execute(&target.raw_pool()).await.unwrap();
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+
+        assert!(!crate::domain::is_move_pending("tracktest_doc"));
+        let rows = core
+            .for_table("tracktest_doc")
+            .execute_sql("SELECT name, v FROM \"tracktest_doc\" ORDER BY name", vec![])
+            .await
+            .unwrap();
+        let got: Vec<(String, String)> = rows
+            .iter()
+            .map(|r| (r["name"].as_str().unwrap().into(), r["v"].as_str().unwrap().into()))
+            .collect();
+        assert_eq!(got, vec![("a".into(), "y".into()), ("c".into(), "new".into())]);
+        let state = core
+            .execute_sql("SELECT status FROM __kiff_table_moves WHERE table_name='tracktest_doc'", vec![])
+            .await
+            .unwrap();
+        assert_eq!(state[0]["status"], "done");
+        let log_left = core
+            .execute_sql("SELECT 1 FROM __kiff_move_log WHERE table_name='tracktest_doc'", vec![])
+            .await
+            .unwrap();
+        assert!(log_left.is_empty());
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    /// Scalar integer query against the pool a handle is routed to.
+    async fn scalar(h: &DatabasePool, sql: &str) -> i64 {
+        sqlx::query_scalar::<_, i64>(sql).fetch_one(&h.raw_pool()).await.unwrap()
+    }
+
+    /// Seed `n` rows into a core table named `table` using one set-based insert.
+    async fn seed_rows(core: &DatabasePool, table: &str, n: i64) {
+        core.execute_sql(
+            &format!("CREATE TABLE \"{t}\" (name TEXT PRIMARY KEY, modified TEXT, v TEXT, n INTEGER)", t = table),
+            vec![],
+        )
+        .await
+        .unwrap();
+        core.execute_sql(&format!("CREATE INDEX \"idx_{t}_n\" ON \"{t}\"(n)", t = table), vec![])
+            .await
+            .unwrap();
+        core.execute_sql(
+            &format!(
+                "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i < {n}) \
+                 INSERT INTO \"{t}\" SELECT 'r' || i, '2024-01-01', 'v' || i, i FROM s",
+                n = n, t = table
+            ),
+            vec![],
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn chunked_copy_moves_every_row() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        std::env::set_var("KIFF_MOVE_CHUNK_ROWS", "100");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+        seed_rows(&core, "chunktest_doc", 1050).await;
+        register_domain(DomainSpec::new("chunk_ext").table_prefix("chunktest_")).unwrap();
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+
+        let h = core.for_table("chunktest_doc");
+        assert_eq!(scalar(&h, "SELECT COUNT(*) FROM \"chunktest_doc\"").await, 1050);
+        assert_eq!(scalar(&h, "SELECT SUM(n) FROM \"chunktest_doc\"").await, 1050 * 1051 / 2);
+        std::env::remove_var("KIFF_MOVE_CHUNK_ROWS");
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    /// A writer hammering the table through the normal ORM path while it is
+    /// being moved must lose nothing and see no errors across the cutover.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn live_writer_during_move_loses_nothing() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        std::env::set_var("KIFF_MOVE_CHUNK_ROWS", "250");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+        seed_rows(&core, "racetest_doc", 20_000).await;
+        register_domain(DomainSpec::new("race_ext").table_prefix("racetest_")).unwrap();
+        pools.ensure_all_domains().await.unwrap();
+        // Same state the runtime is in while a move is outstanding.
+        crate::domain::mark_move_pending("racetest_doc");
+
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let writer = {
+            let core = core.clone();
+            let stop = stop.clone();
+            tokio::spawn(async move {
+                let mut inserted = 0i64;
+                while !stop.load(std::sync::atomic::Ordering::Relaxed) || inserted < 300 {
+                    let h = core.for_table("racetest_doc");
+                    h.execute_sql(
+                        "INSERT INTO \"racetest_doc\"(name, modified, v, n) VALUES (?, '2025-01-01', 'live', 0)",
+                        vec![json!(format!("live{}", inserted))],
+                    )
+                    .await
+                    .expect("insert must survive the cutover");
+                    if inserted % 3 == 0 {
+                        h.execute_sql(
+                            "UPDATE \"racetest_doc\" SET v='edited' WHERE name = ?",
+                            vec![json!(format!("r{}", inserted + 1))],
+                        )
+                        .await
+                        .expect("update must survive the cutover");
+                    }
+                    if inserted % 5 == 0 {
+                        h.execute_sql(
+                            "DELETE FROM \"racetest_doc\" WHERE name = ?",
+                            vec![json!(format!("r{}", 10_000 + inserted))],
+                        )
+                        .await
+                        .expect("delete must survive the cutover");
+                    }
+                    inserted += 1;
+                    tokio::task::yield_now().await;
+                }
+                inserted
+            })
+        };
+
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let inserted = writer.await.unwrap();
+        assert!(inserted >= 300);
+        assert!(!crate::domain::is_move_pending("racetest_doc"));
+
+        let h = core.for_table("racetest_doc");
+        let live = scalar(&h, "SELECT COUNT(*) FROM \"racetest_doc\" WHERE name LIKE 'live%'").await;
+        assert_eq!(live, inserted, "every live insert must be in the domain copy");
+        let deleted = (0..inserted).filter(|i| i % 5 == 0).count() as i64;
+        let total = scalar(&h, "SELECT COUNT(*) FROM \"racetest_doc\"").await;
+        assert_eq!(total, 20_000 + inserted - deleted);
+        let edited = scalar(&h, "SELECT COUNT(*) FROM \"racetest_doc\" WHERE v = 'edited'").await;
+        assert_eq!(edited, (0..inserted).filter(|i| i % 3 == 0).count() as i64);
+        let gone = core
+            .execute_sql("SELECT name FROM sqlite_master WHERE name = 'racetest_doc'", vec![])
+            .await
+            .unwrap();
+        assert!(gone.is_empty());
+        std::env::remove_var("KIFF_MOVE_CHUNK_ROWS");
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
+
+    /// Run manually: `cargo test -p orm --release --lib move_500k -- --ignored --nocapture`
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore]
+    async fn move_500k_rows_timing() {
+        use crate::domain::{register_domain, DomainSpec};
+        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let dir = tempfile::tempdir().unwrap();
+        let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
+        let core = pools.core();
+        seed_rows(&core, "bigtest_doc", 500_000).await;
+        register_domain(DomainSpec::new("big_ext").table_prefix("bigtest_")).unwrap();
+        let t = std::time::Instant::now();
+        crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
+        eprintln!("500k-row move took {:?}", t.elapsed());
+        let h = core.for_table("bigtest_doc");
+        assert_eq!(scalar(&h, "SELECT COUNT(*) FROM \"bigtest_doc\"").await, 500_000);
+        std::env::remove_var("KIFF_SQLITE_SHARDED");
+    }
 
     #[tokio::test]
     async fn sharded_pools_route_tables_to_separate_files() {

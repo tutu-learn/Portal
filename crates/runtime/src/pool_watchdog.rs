@@ -436,7 +436,7 @@ pub fn spawn(
                 }
                 let domain_pools = domain_pools.unwrap();
 
-                for &domain in DbDomain::all() {
+                for domain in DbDomain::all() {
                     let key = (site_name.clone(), domain);
                     let db_path = domain.file_path(&site_path);
                     let db_url = db_path.to_string_lossy().to_string();

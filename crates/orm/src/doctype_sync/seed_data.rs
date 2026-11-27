@@ -314,6 +314,11 @@ pub async fn ensure_core_users_and_roles(pool: &DatabasePool) -> Result<()> {
         ("Sebrus Mail Admin", 1),
         ("Audit Developer", 1),
         ("Auditor", 1),
+        // Admin SQL console (/admin/sql). Viewer: browse schema and run
+        // read-only queries. Executor: also run write/DDL statements.
+        // Administrator and System Manager have both implicitly.
+        ("SQL Viewer", 1),
+        ("SQL Executor", 1),
     ] {
         pool.execute_sql(
             &format!(

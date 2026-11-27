@@ -492,6 +492,14 @@ pub trait RustApp: Send + Sync + 'static {
         vec![]
     }
 
+    /// Declare database domains (separate SQLite files when
+    /// `KIFF_SQLITE_SHARDED=1`) owned by this app. Tables matching a domain's
+    /// prefixes/names are routed to its file; a DocType can also opt in with
+    /// a `"db_domain": "<name>"` property in its JSON.
+    fn db_domains(&self) -> Vec<orm::DomainSpec> {
+        vec![]
+    }
+
     /// Return Workspace JSON fixtures to sync into the metadata tables.
     fn workspaces(&self) -> Vec<WorkspaceFixture> {
         vec![]
@@ -568,6 +576,20 @@ impl RustAppRegistry {
 
     pub fn get(&self, name: &str) -> Option<&Box<dyn RustApp>> {
         self.apps.iter().find(|app| app.name() == name)
+    }
+
+    /// Register every app's declared database domains and any per-doctype
+    /// `db_domain`. Call before connecting `DomainPools`.
+    pub fn register_db_domains(&self) -> error::Result<()> {
+        for app in self.apps.iter() {
+            for spec in app.db_domains() {
+                orm::register_domain(spec)?;
+            }
+        }
+        for f in self.all_doctypes() {
+            orm::register_from_doctype_json(&f.name, &f.json);
+        }
+        Ok(())
     }
 
     pub fn all_doctypes(&self) -> Vec<DoctypeFixture> {

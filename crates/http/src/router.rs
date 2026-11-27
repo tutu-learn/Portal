@@ -1,4 +1,4 @@
-use crate::handlers::{api, auth, desk, files, home_page, permissions, socketio, thruster};
+use crate::handlers::{api, auth, desk, files, home_page, permissions, socketio, sql_console, thruster};
 use crate::websocket::ws_handler;
 use crate::AppState;
 use axum::{
@@ -36,6 +36,12 @@ pub fn create_router() -> Router<AppState> {
             post(home_page::set_user_home_page_admin),
         )
         .route("/logout", get(auth::logout_redirect))
+        // Admin SQL console (SQL Viewer / SQL Executor / System Manager).
+        .route("/admin/sql", get(sql_console::page))
+        .route("/admin/sql/schema", get(sql_console::schema))
+        .route("/admin/sql/objects", get(sql_console::objects))
+        .route("/admin/sql/columns", get(sql_console::columns))
+        .route("/admin/sql/execute", post(sql_console::execute))
         .route("/api/method/upload_file", post(files::upload_file))
         .route(
             "/api/method/frappe.desk.desktop.get_workspaces",

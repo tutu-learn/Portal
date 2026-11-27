@@ -108,6 +108,16 @@ pub async fn sync_all_with_progress(
         }
     };
 
+    // Honour `db_domain` on doctype JSON so data tables are created in (and
+    // routed to) the right domain. Idempotent with the runtime's earlier pass.
+    for f in &fixtures {
+        crate::domain::register_from_doctype_json(&f.name, &f.json);
+    }
+    pool.domain_pools().ensure_all_domains().await?;
+    // Any table already sitting in site.db that is now assigned to another
+    // domain is moved (schema, rows, indexes) before data tables are synced.
+    crate::shard_migration::move_misplaced_tables(&pool.domain_pools()).await?;
+
     info!("syncing frappe doctypes");
     report("Loading DocType definitions...");
     metadata::sync_metadata(pool, fixtures.clone(), progress).await?;

@@ -5,4 +5,5 @@ pub mod files;
 pub mod home_page;
 pub mod permissions;
 pub mod socketio;
+pub mod sql_console;
 pub mod thruster;

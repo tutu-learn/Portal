@@ -17,8 +17,11 @@ impl Migrator {
     pub async fn run(pools: &Arc<DomainPools>) -> Result<()> {
         info!("running domain-aware migrations");
 
+        // Late-registered custom domains need a pool before they can migrate.
+        pools.ensure_all_domains().await?;
+
         for domain in DbDomain::all() {
-            Self::run_for_domain(pools, *domain).await?;
+            Self::run_for_domain(pools, domain).await?;
         }
 
         info!("migrations complete");
