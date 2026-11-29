@@ -322,6 +322,19 @@ pub async fn run_with_config(
         // restart. Runs for every site, not just the worker site.
         pool_watchdog::spawn(pools.clone(), site_manager.clone());
 
+        // Indexes on large tables are postponed during the startup sync (they
+        // hold the write lock while building); build them now that the server
+        // is taking requests. Bundles are cloned out first so no map guard is
+        // held across an await.
+        {
+            let bundles: Vec<_> = pools.iter().map(|e| e.value().clone()).collect();
+            tokio::spawn(async move {
+                for b in bundles {
+                    orm::doctype_sync::run_deferred_indexes(&b).await;
+                }
+            });
+        }
+
         let worker_short = queue::Worker::new("short");
         let worker_default = queue::Worker::new("default");
         let worker_long = queue::Worker::new("long");

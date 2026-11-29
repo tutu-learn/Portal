@@ -199,7 +199,9 @@ pub(crate) async fn create_metadata_tables(pool: &DatabasePool) -> Result<()> {
             image_field TEXT,
             timeline_field TEXT,
             sortable INTEGER DEFAULT 1,
-            restrict_to_domain TEXT
+            restrict_to_domain TEXT,
+            index_link_fields INTEGER DEFAULT 0,
+            db_indexes TEXT
         )
     "#;
     pool.execute_sql(doctype_sql, vec![]).await?;
@@ -213,6 +215,16 @@ pub(crate) async fn create_metadata_tables(pool: &DatabasePool) -> Result<()> {
         "restrict_to_domain TEXT",
     )
     .await?;
+    // Indexing settings (see `doctype_sync::indexes`).
+    crate::doctype_sync::data_tables::add_column_if_missing(
+        pool,
+        "doctype",
+        "index_link_fields",
+        "index_link_fields INTEGER DEFAULT 0",
+    )
+    .await?;
+    crate::doctype_sync::data_tables::add_column_if_missing(pool, "doctype", "db_indexes", "db_indexes TEXT")
+        .await?;
 
     let docfield_sql = r#"
         CREATE TABLE IF NOT EXISTS "docfield" (
@@ -356,8 +368,8 @@ async fn insert_doctype(pool: &DatabasePool, doc: &serde_json::Value) -> Result<
             icon, color, read_only, in_create, custom, beta, is_virtual,
             queue_in_background, default_print_format, search_fields,
             title_field, image_field, timeline_field, sortable,
-            restrict_to_domain
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            restrict_to_domain, index_link_fields, db_indexes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     "#;
 
     let params = vec![
@@ -398,6 +410,13 @@ async fn insert_doctype(pool: &DatabasePool, doc: &serde_json::Value) -> Result<
         val(json_str(doc, "timeline_field")),
         num(json_i64(doc, "sortable")),
         val(json_str(doc, "restrict_to_domain")),
+        num(json_i64(doc, "index_link_fields")),
+        // `db_indexes` is a JSON array in the doctype file; store it as text.
+        val(match doc.get("db_indexes") {
+            Some(serde_json::Value::String(s)) => s.clone(),
+            Some(serde_json::Value::Null) | None => String::new(),
+            Some(other) => other.to_string(),
+        }),
     ];
 
     pool.execute_sql(sql, params).await?;

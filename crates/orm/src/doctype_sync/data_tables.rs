@@ -182,6 +182,7 @@ async fn create_data_table(
         );
         domain_pool.execute_sql(&sql, vec![]).await?;
         ensure_framework_indexes(&domain_pool, &table).await?;
+        apply_doctype_indexes(pool, doctype_name).await;
         return Ok(());
     }
 
@@ -230,8 +231,22 @@ async fn create_data_table(
 
     // Existing tables pick up framework indexes idempotently on every sync.
     ensure_framework_indexes(&domain_pool, &table).await?;
+    apply_doctype_indexes(pool, doctype_name).await;
 
     Ok(())
+}
+
+/// Apply the DocType's indexing settings. A failure here (e.g. a UNIQUE index
+/// over existing duplicates) is logged but never fails the table sync.
+async fn apply_doctype_indexes(pool: &DatabasePool, doctype_name: &str) {
+    match crate::doctype_sync::indexes::reconcile_for_sync(pool, doctype_name).await {
+        Ok(r) => {
+            for (name, why) in &r.failed {
+                warn!("{}: index {} not applied: {}", doctype_name, name, why);
+            }
+        }
+        Err(e) => warn!("index sync failed for {}: {}", doctype_name, e),
+    }
 }
 
 async fn recreate_table_with_migration(
