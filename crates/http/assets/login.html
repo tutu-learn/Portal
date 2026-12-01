@@ -73,16 +73,19 @@
             text-align: center;
             display: none;
         }
+        /* ---- social sign-in -------------------------------------------- */
         .social-logins {
-            margin-top: 20px;
+            margin-top: 22px;
         }
         .login-divider {
             display: flex;
             align-items: center;
             text-align: center;
             color: #8d99a6;
-            font-size: 13px;
-            margin: 16px 0;
+            font-size: 12px;
+            letter-spacing: .08em;
+            text-transform: uppercase;
+            margin: 18px 0 14px;
         }
         .login-divider::before,
         .login-divider::after {
@@ -92,42 +95,97 @@
         }
         .login-divider span {
             padding: 0 10px;
+            background: #fff;
         }
         .social-login-buttons {
             display: flex;
             flex-direction: column;
-            gap: 10px;
+            gap: 8px;
         }
-        .btn-social {
+        /* `.login-card` in front keeps these above Frappe's generic `.btn`
+           rules when a stylesheet bundle is loaded on the same page. */
+        .login-card .btn-social {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 8px;
+            gap: 10px;
             width: 100%;
-            padding: 10px 12px;
-            background: white;
+            min-height: 42px;
+            padding: 10px 14px;
+            background: #fff;
             color: #36414c;
             border: 1px solid #d1d8dd;
-            border-radius: 4px;
+            border-radius: 6px;
+            font-family: inherit;
             font-size: 14px;
+            font-weight: 500;
+            line-height: 1.2;
+            white-space: nowrap;
             text-decoration: none;
             cursor: pointer;
-            transition: background 0.2s;
+            transition: background .15s, border-color .15s, box-shadow .15s;
         }
-        .btn-social:hover {
-            background: #f4f5f7;
+        .login-card .btn-social:hover {
+            background: #f7f8fa;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+        }
+        .login-card .btn-social:active {
+            background: #eef0f3;
+        }
+        .login-card .btn-social:focus-visible {
+            outline: 2px solid #5e64ff;
+            outline-offset: 2px;
         }
         .social-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex: 0 0 18px;
             width: 18px;
             height: 18px;
+            font-size: 18px;
+            line-height: 1;
         }
-        .btn-office_365 {
+        .social-icon img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+        }
+        /* The provider row can carry an empty icon string — don't leave a gap. */
+        .social-icon:empty {
+            display: none;
+        }
+        /* Microsoft / Office 365: neutral outlined button that highlights
+           blue on hover, with the four-square mark drawn in CSS so it shows
+           even when the server sends no icon. */
+        .login-card .btn-microsoft:hover,
+        .login-card .btn-office365:hover,
+        .login-card .btn-office_365:hover {
             border-color: #0078d4;
-            color: #0078d4;
+            background: #f3f8fd;
         }
-        .btn-office_365:hover {
-            background: #f0f6fa;
+        .btn-microsoft .social-icon,
+        .btn-office365 .social-icon,
+        .btn-office_365 .social-icon {
+            display: inline-block;
+            width: 18px;
+            height: 18px;
+            font-size: 0;
+            background:
+                linear-gradient(#f25022, #f25022) 0 0 / 8px 8px no-repeat,
+                linear-gradient(#7fba00, #7fba00) 8px 0 / 8px 8px no-repeat,
+                linear-gradient(#00a4ef, #00a4ef) 0 8px / 8px 8px no-repeat,
+                linear-gradient(#ffb900, #ffb900) 8px 8px / 8px 8px no-repeat;
         }
+        /* Google / GitHub fallback glyphs when the row has no icon markup. */
+        .btn-google .social-icon:empty,
+        .btn-github .social-icon:empty {
+            display: inline-flex;
+            font-size: 15px;
+            font-weight: 700;
+        }
+        .btn-google .social-icon:empty::before { content: 'G'; color: #4285f4; }
+        .btn-github .social-icon:empty::before { content: '\2302'; color: #24292f; }
     </style>
 </head>
 <body>

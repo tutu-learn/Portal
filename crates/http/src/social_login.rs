@@ -65,7 +65,7 @@ pub async fn get_social_login_providers(pool: &orm::DatabasePool) -> Vec<SocialL
                 .remove("provider_name")
                 .and_then(|v| v.as_str().map(String::from))
                 .unwrap_or_else(|| name.clone());
-            let authorize_url = row.remove("authorize_url")?.as_str()?.to_string();
+            let authorize_url = row.remove("authorize_url")?.as_str()?.trim().to_string();
             let redirect_url = row.remove("redirect_url")?.as_str()?.to_string();
             let auth_url_data =
                 parse_auth_url_data(row.remove("auth_url_data").filter(|v| !v.is_null()));
@@ -80,9 +80,12 @@ pub async fn get_social_login_providers(pool: &orm::DatabasePool) -> Vec<SocialL
             let base_url = row
                 .remove("base_url")
                 .and_then(|v| v.as_str().map(String::from));
-            let icon = row
-                .remove("icon")
-                .and_then(|v| v.as_str().map(String::from));
+            let icon = row.remove("icon").and_then(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            });
 
             Some(SocialLoginProvider {
                 name,
@@ -189,7 +192,9 @@ pub fn build_authorize_url(
         Err(_) => return None,
     };
 
-    Some(format!("{}?{}", authorize_url, query))
+    let authorize_url = authorize_url.trim();
+    let separator = if authorize_url.contains('?') { '&' } else { '?' };
+    Some(format!("{}{}{}", authorize_url, separator, query))
 }
 
 /// Join a base URL with a relative or absolute OAuth URL.
