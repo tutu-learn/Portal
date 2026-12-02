@@ -475,6 +475,17 @@ mod tests {
             .execute_sql("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='idx_row' AND name LIKE 'kix%'", vec![])
             .await.unwrap().iter().map(|r| row_str(r, "name")).collect();
         assert_eq!(idx, vec!["kix_idx_row__parent_parentfield_parenttype_idx"]);
+        // Give the table realistic data: with zero rows some SQLite builds
+        // prefer a full scan, which makes the plan assertion environment-
+        // dependent rather than a property of the index.
+        pool.execute_sql(
+            "WITH RECURSIVE s(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM s WHERE i < 200) \
+             INSERT INTO idx_row (name, parent, parentfield, parenttype, idx) \
+             SELECT 'r'||i, CASE WHEN i = 1 THEN 'a' ELSE 'other' END, 'f', 'T', i FROM s",
+            vec![],
+        )
+        .await
+        .unwrap();
         // The query used to load child rows uses it instead of scanning.
         let plan = pool
             .execute_sql("EXPLAIN QUERY PLAN SELECT * FROM idx_row WHERE parent = 'a' AND parentfield = 'f' AND parenttype = 'T' ORDER BY idx", vec![])
