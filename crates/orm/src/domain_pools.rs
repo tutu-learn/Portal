@@ -208,12 +208,19 @@ impl DomainPools {
     /// Close every pool. Used by the watchdog before reconnecting, or during
     /// shutdown.
     pub async fn close(&self) {
-        self.core.read().unwrap().close().await;
+        let core = self.core.read().unwrap().clone();
+        core.close().await;
         if sharding_enabled() {
-            self.k8s.read().unwrap().close().await;
-            self.telemetry.read().unwrap().close().await;
-            self.state.read().unwrap().close().await;
-            self.history.read().unwrap().close().await;
+            let (k8s, telemetry, state, history) = (
+                self.k8s.read().unwrap().clone(),
+                self.telemetry.read().unwrap().clone(),
+                self.state.read().unwrap().clone(),
+                self.history.read().unwrap().clone(),
+            );
+            k8s.close().await;
+            telemetry.close().await;
+            state.close().await;
+            history.close().await;
             let customs: Vec<sqlx::SqlitePool> = self
                 .custom
                 .read()

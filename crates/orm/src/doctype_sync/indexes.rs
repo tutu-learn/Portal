@@ -365,6 +365,7 @@ mod tests {
     use super::*;
 
     use crate::doctype_sync::{sync_all, DoctypeFixture};
+    use crate::test_support::{serial, EnvVar};
     use serde_json::json;
 
     fn fixture(extra: Value) -> DoctypeFixture {
@@ -399,6 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn doctype_settings_create_and_remove_indexes() {
+        let _serial = serial().await;
         let dir = tempfile::tempdir().unwrap();
         let pool = DatabasePool::connect_sqlite(dir.path().join("t.db").to_str().unwrap()).await.unwrap();
         // Same bootstrap as runtime startup: framework tables first.
@@ -462,6 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn child_tables_get_a_parent_index() {
+        let _serial = serial().await;
         let dir = tempfile::tempdir().unwrap();
         let pool = DatabasePool::connect_sqlite(dir.path().join("t.db").to_str().unwrap()).await.unwrap();
         crate::migrations::Migrator::run(&pool.domain_pools()).await.unwrap();
@@ -483,7 +486,8 @@ mod tests {
 
     #[tokio::test]
     async fn large_tables_are_deferred_then_built_in_background() {
-        std::env::set_var("KIFF_INDEX_DEFER_ROWS", "50");
+        let _serial = serial().await;
+        let _defer_rows = EnvVar::set("KIFF_INDEX_DEFER_ROWS", "50");
         let dir = tempfile::tempdir().unwrap();
         let pools = std::sync::Arc::new(crate::domain_pools::DomainPools::connect(dir.path()).await.unwrap());
         let pool = pools.core();
@@ -504,7 +508,6 @@ mod tests {
         assert!(kix(&pool).await.contains(&"kix_idx_order__status".to_string()));
         // Nothing left queued.
         run_deferred_indexes(&pools).await;
-        std::env::remove_var("KIFF_INDEX_DEFER_ROWS");
     }
 
     #[test]

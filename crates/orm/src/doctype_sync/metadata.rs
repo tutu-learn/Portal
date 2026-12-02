@@ -18,7 +18,7 @@ pub(crate) async fn sync_metadata(
     let total = fixtures.len() + count_frappe_doctypes(&base);
     let report = |synced: usize| {
         if let Some(cb) = progress {
-            if synced > 0 && synced % 25 == 0 {
+            if synced > 0 && synced.is_multiple_of(25) {
                 cb(&format!("Loading DocType definitions ({}/{})...", synced, total));
             }
         }

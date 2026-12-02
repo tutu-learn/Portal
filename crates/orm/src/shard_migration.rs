@@ -509,6 +509,7 @@ async fn replay_log(
 ///  4. under one short write lock on both files, replay the tail, remove
 ///     copied rows that vanished from core without a trigger, drop the core
 ///     table, clear its tracking and mark the move `done`.
+///
 /// If any step fails the table stays in core with tracking still active and
 /// the move is retried on the next sync, so no change is lost.
 async fn move_table_on_conn(

@@ -1177,12 +1177,14 @@ impl Document {
 mod tests {
     use super::*;
     use crate::domain::DbDomain;
+    use crate::test_support::{serial, EnvVar};
     use std::sync::Arc;
 
-    #[test]
-    fn custom_domain_registration_and_routing() {
+    #[tokio::test]
+    async fn custom_domain_registration_and_routing() {
         use crate::domain::{register_domain, register_from_doctype_json, DomainSpec};
 
+        let _serial = serial().await;
         let d = register_domain(DomainSpec::new("Billing_Test").table_prefix("billtest_")).unwrap();
         assert_eq!(d.file_name(), "billing_test.db");
         assert_eq!(DbDomain::for_table("BillTest_Invoice"), d);
@@ -1204,7 +1206,8 @@ mod tests {
     #[tokio::test]
     async fn custom_domain_gets_its_own_file_when_sharded() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
         let d = register_domain(DomainSpec::new("shard_ext").table_prefix("shardext_")).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
@@ -1223,13 +1226,13 @@ mod tests {
             .unwrap();
         assert!(in_core.is_empty());
         let _ = d;
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn assigning_table_to_domain_moves_existing_data() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1278,13 +1281,13 @@ mod tests {
 
         // Idempotent: a second pass changes nothing.
         crate::shard_migration::move_misplaced_tables(&pools).await.unwrap();
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn move_merges_into_populated_target_newer_modified_wins() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1339,13 +1342,13 @@ mod tests {
             .unwrap();
         assert!(gone.is_empty());
         assert!(!crate::domain::is_move_pending("mergetest_doc"));
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn changes_are_tracked_and_replayed_until_moved() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1430,7 +1433,6 @@ mod tests {
             .await
             .unwrap();
         assert!(log_left.is_empty());
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     /// Scalar integer query against the pool a handle is routed to.
@@ -1464,8 +1466,9 @@ mod tests {
     #[tokio::test]
     async fn chunked_copy_moves_every_row() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
-        std::env::set_var("KIFF_MOVE_CHUNK_ROWS", "100");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
+        let _chunk_rows = EnvVar::set("KIFF_MOVE_CHUNK_ROWS", "100");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1476,8 +1479,6 @@ mod tests {
         let h = core.for_table("chunktest_doc");
         assert_eq!(scalar(&h, "SELECT COUNT(*) FROM \"chunktest_doc\"").await, 1050);
         assert_eq!(scalar(&h, "SELECT SUM(n) FROM \"chunktest_doc\"").await, 1050 * 1051 / 2);
-        std::env::remove_var("KIFF_MOVE_CHUNK_ROWS");
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     /// A writer hammering the table through the normal ORM path while it is
@@ -1485,8 +1486,9 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn live_writer_during_move_loses_nothing() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
-        std::env::set_var("KIFF_MOVE_CHUNK_ROWS", "250");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
+        let _chunk_rows = EnvVar::set("KIFF_MOVE_CHUNK_ROWS", "250");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1552,8 +1554,6 @@ mod tests {
             .await
             .unwrap();
         assert!(gone.is_empty());
-        std::env::remove_var("KIFF_MOVE_CHUNK_ROWS");
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     /// Run manually: `cargo test -p orm --release --lib move_500k -- --ignored --nocapture`
@@ -1561,7 +1561,8 @@ mod tests {
     #[ignore]
     async fn move_500k_rows_timing() {
         use crate::domain::{register_domain, DomainSpec};
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
         let core = pools.core();
@@ -1572,13 +1573,13 @@ mod tests {
         eprintln!("500k-row move took {:?}", t.elapsed());
         let h = core.for_table("bigtest_doc");
         assert_eq!(scalar(&h, "SELECT COUNT(*) FROM \"bigtest_doc\"").await, 500_000);
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn sharded_pools_route_tables_to_separate_files() {
+        let _serial = serial().await;
         // Enable sharding for this test only.
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
 
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
@@ -1628,14 +1629,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(core_rows.len(), 1);
-
-        // Clean up the env var so later tests use the default non-sharded mode.
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn for_doctype_routes_by_table_name() {
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
 
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
@@ -1656,13 +1655,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(k8s_rows.len(), 1);
-
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
     async fn document_history_routes_to_history_domain() {
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
 
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
@@ -1695,8 +1693,6 @@ mod tests {
             .await
             .unwrap();
         assert!(core_rows.is_empty());
-
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 
     #[tokio::test]
@@ -1842,7 +1838,8 @@ mod tests {
 
     #[tokio::test]
     async fn k8s_domain_includes_cluster_and_node_tables() {
-        std::env::set_var("KIFF_SQLITE_SHARDED", "1");
+        let _serial = serial().await;
+        let _sharded = EnvVar::set("KIFF_SQLITE_SHARDED", "1");
 
         let dir = tempfile::tempdir().unwrap();
         let pools = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
@@ -1892,7 +1889,5 @@ mod tests {
             .await
             .unwrap();
         assert!(core_rows.is_empty());
-
-        std::env::remove_var("KIFF_SQLITE_SHARDED");
     }
 }

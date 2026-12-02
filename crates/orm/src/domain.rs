@@ -329,7 +329,7 @@ impl DbDomain {
             }
             for key in &reg.order {
                 let e = &reg.entries[key];
-                if e.tables.iter().any(|t| *t == lower)
+                if e.tables.contains(&lower)
                     || e.table_prefixes.iter().any(|p| lower.starts_with(p.as_str()))
                 {
                     return e.domain;

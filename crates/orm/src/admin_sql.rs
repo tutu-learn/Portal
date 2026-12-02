@@ -331,7 +331,7 @@ fn in_trigger_body(stmt: &str) -> bool {
     if words.first() != Some(&"CREATE") || !words.iter().take(4).any(|w| *w == "TRIGGER") {
         return false;
     }
-    let began = words.iter().any(|w| *w == "BEGIN");
+    let began = words.contains(&"BEGIN");
     began && words.last() != Some(&"END")
 }
 
@@ -754,10 +754,15 @@ mod tests {
         assert!(t[0].ends_with("END"));
     }
 
-    async fn pools() -> (tempfile::TempDir, Arc<DomainPools>) {
+    async fn pools() -> (
+        tempfile::TempDir,
+        Arc<DomainPools>,
+        tokio::sync::MutexGuard<'static, ()>,
+    ) {
+        let guard = crate::test_support::serial().await;
         let dir = tempfile::tempdir().unwrap();
         let p = Arc::new(DomainPools::connect(dir.path()).await.unwrap());
-        (dir, p)
+        (dir, p, guard)
     }
 
     async fn run(p: &Arc<DomainPools>, sql: &str, access: SqlAccess, write: bool) -> Vec<ResultSet> {
@@ -767,7 +772,7 @@ mod tests {
 
     #[tokio::test]
     async fn viewer_reads_but_cannot_write_and_pool_is_left_clean() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         let w = run(&p, "CREATE TABLE t(a INTEGER, b TEXT); INSERT INTO t VALUES (1,'x'),(2,NULL)", SqlAccess::Executor, true).await;
         assert!(w.iter().all(|r| r.error.is_none()), "{:?}", w);
         assert_eq!(w[1].rows_affected, Some(2));
@@ -788,7 +793,7 @@ mod tests {
 
     #[tokio::test]
     async fn write_script_is_atomic() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         run(&p, "CREATE TABLE t(a INTEGER PRIMARY KEY)", SqlAccess::Executor, true).await;
         let r = run(&p, "INSERT INTO t VALUES (1); INSERT INTO t VALUES (2); INSERT INTO t VALUES (1)", SqlAccess::Executor, true).await;
         assert!(r.last().unwrap().error.is_some());
@@ -801,7 +806,7 @@ mod tests {
 
     #[tokio::test]
     async fn runaway_statement_is_interrupted() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         let opts = RunOptions { statement_timeout: Duration::from_millis(300), ..Default::default() };
         let t = Instant::now();
         let r = run_script(&p, "core", "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r) SELECT COUNT(*) FROM r", SqlAccess::Viewer, opts, "t").await.unwrap();
@@ -811,7 +816,7 @@ mod tests {
 
     #[tokio::test]
     async fn rows_are_capped() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         let opts = RunOptions { max_rows: 10, ..Default::default() };
         let r = run_script(&p, "core", "WITH RECURSIVE r(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM r WHERE i < 1000) SELECT i FROM r", SqlAccess::Viewer, opts, "t").await.unwrap();
         assert_eq!(r[0].rows.len(), 10);
@@ -820,7 +825,7 @@ mod tests {
 
     #[tokio::test]
     async fn restricted_tables_hidden_from_non_admins() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         run(&p, "CREATE TABLE \"__auth\"(name TEXT); CREATE TABLE ok_t(a INT)", SqlAccess::Admin, true).await;
         let viewer = list_objects(&p, "core", SqlAccess::Viewer).await.unwrap();
         assert!(viewer.iter().any(|o| o.name == "ok_t") && !viewer.iter().any(|o| o.name == "__auth"));
@@ -836,7 +841,7 @@ mod tests {
 
     #[tokio::test]
     async fn audit_log_is_append_only_and_records_role() {
-        let (_d, p) = pools().await;
+        let (_d, p, _serial) = pools().await;
         run(&p, "CREATE TABLE t(a)", SqlAccess::Executor, true).await;
         let _ = run(&p, "SELECT 1", SqlAccess::Viewer, false).await;
         let _ = run(&p, "DELETE FROM t", SqlAccess::Viewer, false).await; // refused, still logged

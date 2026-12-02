@@ -288,7 +288,7 @@ pub async fn ensure_core_users_and_roles(pool: &DatabasePool) -> Result<()> {
                    ON CONFLICT(name, doctype, fieldname) DO UPDATE SET password = EXCLUDED.password"#,
                 pool.placeholder(1)
             ),
-            vec![serde_json::Value::String(admin_hash.into())],
+            vec![serde_json::Value::String(admin_hash)],
         )
         .await?;
         if from_env.is_some() {
@@ -908,7 +908,7 @@ pub async fn insert_workspace(pool: &DatabasePool, doc: &serde_json::Value) -> R
     let empty_content = serde_json::Value::String("[]".to_string());
     let content = doc
         .get("content")
-        .filter(|v| !v.as_str().map_or(true, |s| s.trim().is_empty()))
+        .filter(|v| !v.as_str().is_none_or(|s| s.trim().is_empty()))
         .unwrap_or(&empty_content);
 
     let sql = r#"
@@ -972,7 +972,7 @@ async fn insert_child_rows(
     parent: &str,
     parenttype: &str,
     parentfield: &str,
-    rows: &Vec<serde_json::Value>,
+    rows: &[serde_json::Value],
 ) -> Result<()> {
     // Discover columns from the child table schema
     let pragma = format!(r#"PRAGMA table_info("{}")"#, table);
