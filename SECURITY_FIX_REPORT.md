@@ -225,6 +225,8 @@ cargo check -p session -p kiff_logger -p http@0.1.0
 cargo test -p session
 cargo test -p http@0.1.0 --lib
 cargo test -p kiff_logger
+cargo test -p open_frappe --test http
+cargo test --workspace
 node scripts/anri-check.mjs
 ```
 
@@ -234,6 +236,8 @@ Results:
 - `cargo test -p session` — 2 unit tests + 6 lifecycle tests passed.
 - `cargo test -p http@0.1.0 --lib` — 45 tests passed.
 - `cargo test -p kiff_logger` — passed (no tests).
+- `cargo test -p open_frappe --test http` — 23 tests passed after updating the session fixtures to seed an enabled `testuser` (session creation now requires a live User).
+- `cargo test --workspace` — passed.
 - `node scripts/anri-check.mjs` — no errors; only pre-existing warnings in unrelated files.
 
 New regression tests in `crates/session/tests/account_lifecycle.rs`:
@@ -297,6 +301,7 @@ crates/http/src/handlers/admin_users.html  native user-management UI
 crates/http/src/router.rs                  routes
 crates/kiff_logger/src/page.rs             kiff logger cookie reader checks enabled
 crates/session/tests/account_lifecycle.rs  regression tests
+tests/http/test_auth.rs                    integration fixtures seed an enabled user
 ```
 
 Reverted formatting-only churn in unrelated HTTP files so the diff contains only functional changes.

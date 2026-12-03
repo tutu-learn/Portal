@@ -13,9 +13,29 @@ async fn tab_session_row(
     Ok(rows.into_iter().next())
 }
 
+/// Session creation now requires a live, enabled User. Seed the fixture user
+/// these tests create sessions for.
+async fn ensure_test_user(pool: &orm::DatabasePool) -> Result<()> {
+    if pool.exists("User", "testuser").await? {
+        return Ok(());
+    }
+    pool.execute_sql(
+        r#"INSERT INTO "user"
+           (name, owner, creation, modified, modified_by, docstatus,
+            first_name, email, enabled, user_type)
+           VALUES ('testuser', 'Administrator', datetime('now'), datetime('now'),
+                   'Administrator', 0, 'Test', 'testuser@example.com', 1,
+                   'System User')"#,
+        vec![],
+    )
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn test_session_create_and_get() -> Result<()> {
     let pool = crate::common::setup_test_db().await?;
+    ensure_test_user(&pool).await?;
     let store = session::SessionStore::new();
 
     let session = store
@@ -37,6 +57,7 @@ async fn test_session_create_and_get() -> Result<()> {
 #[tokio::test]
 async fn test_session_delete() -> Result<()> {
     let pool = crate::common::setup_test_db().await?;
+    ensure_test_user(&pool).await?;
     let store = session::SessionStore::new();
 
     let session = store
@@ -73,6 +94,7 @@ async fn test_login_creates_session() -> Result<()> {
 #[tokio::test]
 async fn test_session_creates_tab_sessions_mirror() -> Result<()> {
     let pool = crate::common::setup_test_db().await?;
+    ensure_test_user(&pool).await?;
     let store = session::SessionStore::new();
 
     let session = store
@@ -116,6 +138,7 @@ async fn test_session_creates_tab_sessions_mirror() -> Result<()> {
 #[tokio::test]
 async fn test_session_refresh_updates_metadata() -> Result<()> {
     let pool = crate::common::setup_test_db().await?;
+    ensure_test_user(&pool).await?;
     let store = session::SessionStore::new();
 
     let session = store
@@ -171,6 +194,7 @@ async fn test_session_refresh_updates_metadata() -> Result<()> {
 #[tokio::test]
 async fn test_session_delete_removes_mirror() -> Result<()> {
     let pool = crate::common::setup_test_db().await?;
+    ensure_test_user(&pool).await?;
     let store = session::SessionStore::new();
 
     let session = store
