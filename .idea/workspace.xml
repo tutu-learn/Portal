@@ -5,6 +5,9 @@
   </component>
   <component name="CargoProjects">
     <cargoProject FILE="$PROJECT_DIR$/Cargo.toml">
+      <package file="$PROJECT_DIR$/crates/anri">
+        <feature name="default" enabled="true" />
+      </package>
       <package file="$PROJECT_DIR$/crates/config">
         <feature name="default" enabled="true" />
       </package>
@@ -27,9 +30,6 @@
         <feature name="default" enabled="true" />
       </package>
       <package file="$PROJECT_DIR$/crates/metadata">
-        <feature name="default" enabled="true" />
-      </package>
-      <package file="$PROJECT_DIR$/rust_apps/nexfin">
         <feature name="default" enabled="true" />
       </package>
       <package file="$PROJECT_DIR$">
@@ -65,27 +65,16 @@
     </cargoProject>
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="4684e4c7-ef78-45ba-9720-ae3a5fd616dd" name="Changes" comment="Refactor: Consolidate demo configuration structure and remove unused test file">
-      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/sebrusMail.iml" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/vcs.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/vcs.xml" afterDir="false" />
+    <list default="true" id="4684e4c7-ef78-45ba-9720-ae3a5fd616dd" name="Changes" comment="Polish social login buttons and OAuth authorize URLs">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/Cargo.toml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/crates/runtime/Cargo.toml" beforeDir="false" afterPath="$PROJECT_DIR$/crates/runtime/Cargo.toml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/docs/design/sebrus-mail-design-frames.vectorcraft" beforeDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
     <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
-  <component name="DatabaseLocalColorSettings">
-    <colors>
-      <entry key="faf8f306-1e56-41c1-875a-252e5adc11dc" value="" />
-    </colors>
-  </component>
   <component name="EmbeddingIndexingInfo">
-    <option name="cachedIndexableFilesCount" value="19492" />
+    <option name="cachedIndexableFilesCount" value="546" />
     <option name="fileBasedEmbeddingIndicesEnabled" value="true" />
   </component>
   <component name="Git.Settings">
@@ -100,7 +89,7 @@
 }</component>
   <component name="GithubPullRequestsUISettings">{
   &quot;selectedUrlAndAccountId&quot;: {
-    &quot;url&quot;: &quot;https://github.com/tutu-learn/Portal.git&quot;,
+    &quot;url&quot;: &quot;https://github.com/tutu-learn/Portal&quot;,
     &quot;accountId&quot;: &quot;e5c6b783-876f-427e-8950-125234752873&quot;
   }
 }</component>
@@ -189,7 +178,7 @@
     "RunOnceActivity.typescript.service.memoryLimit.init": "true",
     "codeWithMe.voiceChat.enabledByDefault": "false",
     "git-widget-placeholder": "master",
-    "last_opened_file_path": "/Users/johannnefdt/RustroverProjects/NexsusAG",
+    "last_opened_file_path": "/Users/johannnefdt/RustroverProjects/PortalAnri/Portal",
     "node.js.detected.package.eslint": "true",
     "node.js.detected.package.tslint": "true",
     "node.js.selected.package.eslint": "(autodetect)",
@@ -197,7 +186,8 @@
     "nodejs_package_manager_path": "npm",
     "org.rust.cargo.project.model.PROJECT_DISCOVERY": "true",
     "org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon": "",
-    "org.rust.first.attach.projects": "true"
+    "org.rust.first.attach.projects": "true",
+    "ts.external.directory.path": "/Users/johannnefdt/Applications/RustRover.app/Contents/plugins/javascript-plugin/jsLanguageServicesImpl/external"
   }
 }]]></component>
   <component name="RustProjectSettings">
@@ -227,6 +217,7 @@
     <MESSAGE value="Update routes and links to rename &quot;/register&quot; to &quot;/request-access&quot; in Nexfin portal" />
     <MESSAGE value="Refactor `demo` configuration references; update related logging and conditions." />
     <MESSAGE value="Refactor: Consolidate demo configuration structure and remove unused test file" />
-    <option name="LAST_COMMIT_MESSAGE" value="Refactor: Consolidate demo configuration structure and remove unused test file" />
+    <MESSAGE value="Polish social login buttons and OAuth authorize URLs" />
+    <option name="LAST_COMMIT_MESSAGE" value="Polish social login buttons and OAuth authorize URLs" />
   </component>
 </project>

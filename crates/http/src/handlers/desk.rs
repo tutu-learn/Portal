@@ -196,7 +196,18 @@ async fn extract_user_from_request(state: &AppState, headers: &HeaderMap) -> Opt
     let (_, pool) = resolve_site_pool(state, headers)?;
     let store = session::SessionStore::new();
     match store.get(&pool, &sid).await {
-        Ok(Some(session)) if !session.is_expired() => Some(session.user),
+        Ok(Some(session)) if !session.is_expired() => {
+            match session::user_is_enabled(&pool, &session.user).await {
+                Ok(true) => Some(session.user),
+                Ok(false) => {
+                    // Disabled/deleted account: revoke the retained sid before
+                    // refusing to render the desk.
+                    let _ = store.delete_user_sessions(&pool, &session.user).await;
+                    None
+                }
+                Err(_) => None,
+            }
+        }
         _ => None,
     }
 }

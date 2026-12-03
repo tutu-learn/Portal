@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use error::{Result, RuntimeError};
 use serde::{Deserialize, Serialize};
@@ -68,6 +69,13 @@ impl SessionStore {
         site: String,
         metadata: SessionMetadata,
     ) -> Result<Session> {
+        // Account containment is enforced at the session-minting boundary as
+        // well as in `AuthService::login`: a deleted or disabled User must
+        // never obtain a new `sid`, regardless of which login flow created it.
+        if !crate::auth::user_is_enabled(pool, &user).await? {
+            return Err(RuntimeError::Auth("invalid login".into()));
+        }
+
         let now = Utc::now();
         let expires = now + chrono::Duration::hours(24);
         let mut data = HashMap::new();
@@ -116,52 +124,48 @@ impl SessionStore {
         let rows = pool
             .execute_sql(sql, vec![serde_json::Value::String(session_id.into())])
             .await?;
-        let mut row = match rows.into_iter().next() {
+        let row = match rows.into_iter().next() {
             Some(r) => r,
             None => return Ok(None),
         };
 
-        let expires_str = row
-            .remove("expires_at")
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_default();
-        let expires: DateTime<Utc> = expires_str
-            .parse()
-            .map_err(|e| RuntimeError::Validation(format!("invalid expires_at: {}", e)))?;
-
-        if Utc::now() > expires {
+        let session = session_from_row(row)?;
+        if session.is_expired() {
             // Clean up expired session
             let _ = self.delete(pool, session_id).await;
             return Ok(None);
         }
 
-        let data_json = row
-            .remove("data")
-            .and_then(|v| v.as_str().map(String::from))
-            .unwrap_or_else(|| "{}".into());
-        let data: HashMap<String, serde_json::Value> =
-            serde_json::from_str(&data_json).unwrap_or_default();
+        Ok(Some(session))
+    }
 
-        Ok(Some(Session {
-            id: row
-                .remove("id")
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default(),
-            user: row
-                .remove("user")
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default(),
-            site: row
-                .remove("site")
-                .and_then(|v| v.as_str().map(String::from))
-                .unwrap_or_default(),
-            created_at: row
-                .remove("created_at")
-                .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
-                .unwrap_or_else(Utc::now),
-            expires_at: expires,
-            data,
-        }))
+    /// List the live sessions belonging to `user` (expired rows excluded).
+    ///
+    /// Used by the administrative "find sessions" endpoint. Callers must not
+    /// expose the returned session ids; they are bearer credentials.
+    pub async fn list_user_sessions(
+        &self,
+        pool: &orm::DatabasePool,
+        user: &str,
+    ) -> Result<Vec<Session>> {
+        let rows = pool
+            .execute_sql(
+                "SELECT * FROM __kiff_sessions WHERE user = ? ORDER BY created_at",
+                vec![serde_json::Value::String(user.into())],
+            )
+            .await?;
+        Ok(sessions_from_rows(rows))
+    }
+
+    /// List every live session on the site (expired rows excluded).
+    ///
+    /// Administrator-only surface. Session ids are excluding from callers by
+    /// [`session_ref`]; the raw id is a bearer credential.
+    pub async fn list_all_sessions(&self, pool: &orm::DatabasePool) -> Result<Vec<Session>> {
+        let rows = pool
+            .execute_sql("SELECT * FROM __kiff_sessions ORDER BY created_at", vec![])
+            .await?;
+        Ok(sessions_from_rows(rows))
     }
 
     pub async fn delete(&self, pool: &orm::DatabasePool, session_id: &str) -> Result<()> {
@@ -177,6 +181,53 @@ impl SessionStore {
         )
         .await?;
         Ok(())
+    }
+
+    /// Revoke every session belonging to `user` from both session stores.
+    ///
+    /// Called when an account is disabled or deleted. Session ids are stored
+    /// independently of the User document, so a document-only mutation would
+    /// otherwise leave the account's existing `sid`s valid for up to 24 hours.
+    pub async fn delete_user_sessions(&self, pool: &orm::DatabasePool, user: &str) -> Result<()> {
+        pool.execute_sql(
+            "DELETE FROM __kiff_sessions WHERE user = ?",
+            vec![serde_json::Value::String(user.into())],
+        )
+        .await?;
+
+        // `tabSessions` is the Frappe-compatible mirror used by desk tooling.
+        pool.execute_sql(
+            "DELETE FROM \"tabSessions\" WHERE user = ?",
+            vec![serde_json::Value::String(user.into())],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Revoke every session on the site. Administrator-only.
+    pub async fn delete_all_sessions(&self, pool: &orm::DatabasePool) -> Result<()> {
+        pool.execute_sql("DELETE FROM __kiff_sessions", vec![])
+            .await?;
+        pool.execute_sql("DELETE FROM \"tabSessions\"", vec![])
+            .await?;
+        Ok(())
+    }
+
+    /// Revoke one session by its non-secret [`session_ref`] handle.
+    ///
+    /// Returns `true` when a matching live session was found and deleted.
+    pub async fn delete_session_by_ref(
+        &self,
+        pool: &orm::DatabasePool,
+        reference: &str,
+    ) -> Result<bool> {
+        for session in self.list_all_sessions(pool).await? {
+            if session_ref(&session.id) == reference {
+                self.delete(pool, &session.id).await?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub async fn update_data(
@@ -303,6 +354,71 @@ impl SessionStore {
 
         Ok(())
     }
+}
+
+fn sessions_from_rows(rows: Vec<HashMap<String, serde_json::Value>>) -> Vec<Session> {
+    let mut sessions = Vec::with_capacity(rows.len());
+    for row in rows {
+        match session_from_row(row) {
+            Ok(session) if !session.is_expired() => sessions.push(session),
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(error = %e, "skipping malformed session row");
+            }
+        }
+    }
+    sessions
+}
+
+/// Stable, non-secret handle for a session id.
+///
+/// The raw `sid` is a bearer credential, so administration UIs and APIs use
+/// this digest to identify one session for revocation without emitting the
+/// credential itself.
+pub fn session_ref(session_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(b"anri-session-ref:");
+    hasher.update(session_id.as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(hasher.finalize())
+}
+
+fn session_from_row(mut row: HashMap<String, serde_json::Value>) -> Result<Session> {
+    let expires_str = row
+        .remove("expires_at")
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_default();
+    let expires: DateTime<Utc> = expires_str
+        .parse()
+        .map_err(|e| RuntimeError::Validation(format!("invalid expires_at: {}", e)))?;
+
+    let data_json = row
+        .remove("data")
+        .and_then(|v| v.as_str().map(String::from))
+        .unwrap_or_else(|| "{}".into());
+    let data: HashMap<String, serde_json::Value> =
+        serde_json::from_str(&data_json).unwrap_or_default();
+
+    Ok(Session {
+        id: row
+            .remove("id")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default(),
+        user: row
+            .remove("user")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default(),
+        site: row
+            .remove("site")
+            .and_then(|v| v.as_str().map(String::from))
+            .unwrap_or_default(),
+        created_at: row
+            .remove("created_at")
+            .and_then(|v| v.as_str().and_then(|s| s.parse().ok()))
+            .unwrap_or_else(Utc::now),
+        expires_at: expires,
+        data,
+    })
 }
 
 impl Default for SessionStore {

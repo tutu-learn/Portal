@@ -1,4 +1,4 @@
-use crate::handlers::{api, auth, desk, files, home_page, permissions, socketio, sql_console, thruster};
+use crate::handlers::{admin_sessions, admin_users, api, auth, desk, files, home_page, permissions, socketio, sql_console, thruster};
 use crate::websocket::ws_handler;
 use crate::AppState;
 use axum::{
@@ -28,6 +28,14 @@ pub fn create_router() -> Router<AppState> {
         .route("/api/method/login", post(auth::login))
         .route("/api/method/logout", post(auth::logout))
         .route(
+            "/api/method/frappe.sessions.get_sessions",
+            post(auth::get_sessions),
+        )
+        .route(
+            "/api/method/frappe.sessions.clear_sessions",
+            post(auth::clear_sessions),
+        )
+        .route(
             "/api/method/set_my_home_page",
             post(home_page::set_my_home_page),
         )
@@ -42,6 +50,17 @@ pub fn create_router() -> Router<AppState> {
         .route("/admin/sql/objects", get(sql_console::objects))
         .route("/admin/sql/columns", get(sql_console::columns))
         .route("/admin/sql/execute", post(sql_console::execute))
+        // Admin session console (Administrator / System Manager).
+        .route("/admin/sessions", get(admin_sessions::page))
+        .route("/admin/sessions/list", get(admin_sessions::list))
+        .route("/admin/sessions/kill", post(admin_sessions::kill))
+        // Admin user management (Administrator / System Manager).
+        .route("/admin/users", get(admin_users::page))
+        .route("/admin/users/list", get(admin_users::list))
+        .route("/admin/users/roles", get(admin_users::roles))
+        .route("/admin/users/create", post(admin_users::create))
+        .route("/admin/users/toggle", post(admin_users::toggle))
+        .route("/admin/users/delete", post(admin_users::delete))
         .route("/api/method/upload_file", post(files::upload_file))
         .route(
             "/api/method/frappe.desk.desktop.get_workspaces",

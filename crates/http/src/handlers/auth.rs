@@ -1,4 +1,5 @@
 use crate::handlers::desk::custom_login_target;
+use crate::middleware::auth::authenticate_request;
 use crate::site::resolve_site_pool;
 use crate::AppState;
 use axum::{
@@ -7,6 +8,7 @@ use axum::{
     response::{IntoResponse, Redirect},
     Json,
 };
+use serde_json::{json, Value};
 use std::net::SocketAddr;
 
 fn extract_client_ip(headers: &HeaderMap, addr: Option<SocketAddr>) -> Option<String> {
@@ -185,6 +187,139 @@ pub async fn logout_redirect(
     res.headers_mut()
         .insert(SET_COOKIE, cookie.parse().unwrap());
     res
+}
+
+/// Extract the optional `user` argument from a session-management request.
+fn target_user(body: &Value) -> Option<String> {
+    body.get("user")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+}
+
+/// `POST /api/method/frappe.sessions.get_sessions`
+///
+/// List live sessions for the caller, or for any `user` when the caller is
+/// Administrator / System Manager. Session ids are deliberately omitted: they
+/// are bearer credentials, not display data.
+pub async fn get_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    crate::extract::AnyBody(body): crate::extract::AnyBody,
+) -> impl IntoResponse {
+    let session = match authenticate_request(&state, &headers).await {
+        Some(s) => s,
+        None => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "authentication required" })),
+            )
+        }
+    };
+    let user = target_user(&body).unwrap_or_else(|| session.user.clone());
+    if user != session.user {
+        if let Err((status, body)) =
+            crate::handlers::permissions::require_permission_manager(&state, &headers).await
+        {
+            return (status, body);
+        }
+    }
+
+    let pool = match resolve_site_pool(&state, &headers).map(|(_, p)| p) {
+        Some(p) => p,
+        None => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "no database pool" })),
+            )
+        }
+    };
+
+    let store = session::SessionStore::new();
+    match store.list_user_sessions(&pool, &user).await {
+        Ok(sessions) => {
+            let rows: Vec<Value> = sessions
+                .iter()
+                .map(|s| {
+                    json!({
+                        "user": s.user,
+                        "ip": s.data.get("session_ip").cloned().unwrap_or(Value::Null),
+                        "user_agent": s.data.get("user_agent").cloned().unwrap_or(Value::Null),
+                        "creation": s.data.get("creation").cloned().unwrap_or(Value::Null),
+                        "last_updated": s.data.get("last_updated").cloned().unwrap_or(Value::Null),
+                        "expires_at": s.expires_at.to_rfc3339(),
+                    })
+                })
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({ "message": rows, "user": user, "count": rows.len() })),
+            )
+        }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        ),
+    }
+}
+
+/// `POST /api/method/frappe.sessions.clear_sessions`
+///
+/// Administrative revocation: delete every session belonging to `user`.
+/// Requires Administrator / System Manager.
+pub async fn clear_sessions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    crate::extract::AnyBody(body): crate::extract::AnyBody,
+) -> impl IntoResponse {
+    if let Err((status, body)) =
+        crate::handlers::permissions::require_permission_manager(&state, &headers).await
+    {
+        return (status, body);
+    }
+
+    let user = match target_user(&body) {
+        Some(user) => user,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": "user is required" })),
+            )
+        }
+    };
+
+    let pool = match resolve_site_pool(&state, &headers).map(|(_, p)| p) {
+        Some(p) => p,
+        None => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "error": "no database pool" })),
+            )
+        }
+    };
+
+    let store = session::SessionStore::new();
+    let count = store
+        .list_user_sessions(&pool, &user)
+        .await
+        .map(|sessions| sessions.len())
+        .unwrap_or(0);
+
+    match store.delete_user_sessions(&pool, &user).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "message": "sessions cleared",
+                "user": user,
+                "count": count,
+            })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": e.to_string() })),
+        ),
+    }
 }
 
 /// Resolve the username behind a session id before the session is deleted.

@@ -15,6 +15,28 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use tracing::{info, warn};
 
+/// Revoke every session belonging to a User and drop its cached roles.
+///
+/// Called after an account is disabled or deleted so existing `sid` cookies
+/// stop authenticating immediately, not up to 24 hours later.
+async fn contain_user_account(state: &AppState, pool: &orm::DatabasePool, user: &str) {
+    if let Err(e) = session::SessionStore::new()
+        .delete_user_sessions(pool, user)
+        .await
+    {
+        warn!(
+            user = %user,
+            error = %e,
+            "failed to revoke sessions for contained user"
+        );
+    }
+    state.permissions.clear_roles_cache(user);
+}
+
+fn user_doc_is_enabled(doc: &orm::Document) -> bool {
+    session::is_enabled_value(doc.fields.get("enabled"))
+}
+
 fn virtual_doctype_error(doctype: &str) -> (StatusCode, Json<Value>) {
     (
         StatusCode::METHOD_NOT_ALLOWED,
@@ -462,7 +484,11 @@ pub async fn update_doc(
             match pool.save_doc(&doc).await {
                 Ok(_) => {
                     if doctype == "User" {
-                        state.permissions.clear_roles_cache(&name);
+                        if user_doc_is_enabled(&doc) {
+                            state.permissions.clear_roles_cache(&name);
+                        } else {
+                            contain_user_account(&state, &pool, &name).await;
+                        }
                     }
                     return (StatusCode::OK, Json(serde_json::json!({ "data": doc })));
                 }
@@ -523,12 +549,24 @@ pub async fn update_doc(
     match call_rust_or_python_method(&state, "frappe.client.save", save_params, &headers).await {
         Ok(MethodResponse::Json(value)) => {
             let payload = value.get("message").cloned().unwrap_or(value);
+            if doctype == "User" {
+                if session::is_enabled_value(payload.get("enabled")) {
+                    state.permissions.clear_roles_cache(&name);
+                } else {
+                    contain_user_account(&state, &pool, &name).await;
+                }
+            }
             (StatusCode::OK, Json(serde_json::json!({ "data": payload })))
         }
-        Ok(_) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "message": "updated" })),
-        ),
+        Ok(_) => {
+            if doctype == "User" {
+                state.permissions.clear_roles_cache(&name);
+            }
+            (
+                StatusCode::OK,
+                Json(serde_json::json!({ "message": "updated" })),
+            )
+        }
         Err(e) => frappe_error_response(e),
     }
 }
@@ -554,10 +592,15 @@ async fn delete_doc_inner(
 
     match call_rust_or_python_method(state, "frappe.client.delete", params, headers).await {
         Ok(_) => {
+            if doctype == "User" {
+                if let Some((_site, pool)) = crate::site::resolve_site_pool(state, headers) {
+                    contain_user_account(state, &pool, name).await;
+                }
+            }
             return (
                 StatusCode::OK,
                 Json(serde_json::json!({ "message": "deleted" })),
-            )
+            );
         }
         Err(error::RuntimeError::Python(_)) => {
             // Python failed; fall through to native delete rather than returning
@@ -592,7 +635,7 @@ async fn delete_doc_inner(
                 Ok(true) => match pool.delete_doc(doctype, name).await {
                     Ok(_) => {
                         if doctype == "User" {
-                            state.permissions.clear_roles_cache(name);
+                            contain_user_account(state, &pool, name).await;
                         }
                         (
                             StatusCode::OK,
@@ -3515,6 +3558,14 @@ async fn desk_form_save(
     } else {
         if let Err(e) = pool.save_doc(&doc).await {
             return frappe_error_response(e);
+        }
+    }
+
+    if doctype == "User" {
+        if user_doc_is_enabled(&doc) {
+            state.permissions.clear_roles_cache(&doc.name);
+        } else {
+            contain_user_account(state, &pool, &doc.name).await;
         }
     }
 

@@ -29,7 +29,16 @@ async fn session_user_from_cookie(state: &AppState, headers: &HeaderMap) -> Opti
         .map(|e| e.value().core().clone())?;
     let store = session::SessionStore::new();
     match store.get(&pool, &sid).await {
-        Ok(Some(session)) if !session.is_expired() => Some(session.user),
+        Ok(Some(session)) if !session.is_expired() => {
+            match session::user_is_enabled(&pool, &session.user).await {
+                Ok(true) => Some(session.user),
+                Ok(false) => {
+                    let _ = store.delete_user_sessions(&pool, &session.user).await;
+                    None
+                }
+                Err(_) => None,
+            }
+        }
         _ => None,
     }
 }

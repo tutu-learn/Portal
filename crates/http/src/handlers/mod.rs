@@ -1,3 +1,5 @@
+pub mod admin_sessions;
+pub mod admin_users;
 pub mod api;
 pub mod auth;
 pub mod desk;

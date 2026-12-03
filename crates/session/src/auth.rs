@@ -42,6 +42,12 @@ impl AuthService {
         if !self.verify_password(password, &hash).await? {
             return Err(RuntimeError::Auth("invalid password".into()));
         }
+        // Account containment: never mint a session for a disabled account.
+        // The same check is enforced again in `SessionStore::create` so every
+        // login path (password, OAuth, Python shim) is covered.
+        if !user_is_enabled(pool, &canonical_user).await? {
+            return Err(RuntimeError::Auth("invalid login".into()));
+        }
         // Create the session under the canonical User name, not the raw login
         // string: users may log in with their email while their User document
         // (and therefore has_role.parent) is keyed by a different name.
@@ -128,6 +134,58 @@ impl AuthService {
             .map_err(|e| RuntimeError::Auth(format!("totp init error: {}", e)))?;
         Ok(totp.check_current(token).unwrap_or(false))
     }
+}
+
+/// Interpret a stored Frappe `enabled` value.
+///
+/// Missing, null and empty values are treated as disabled so that every
+/// "user is missing or not explicitly enabled" case fails closed.
+pub fn is_enabled_value(value: Option<&serde_json::Value>) -> bool {
+    match value {
+        Some(serde_json::Value::Bool(enabled)) => *enabled,
+        Some(serde_json::Value::Number(number)) => number.as_i64().map(|n| n != 0).unwrap_or(false),
+        Some(serde_json::Value::String(text)) => matches!(
+            text.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        _ => false,
+    }
+}
+
+/// True only when the User document exists and carries a truthy `enabled`.
+///
+/// This is the single account-state gate used by login, session creation and
+/// request authentication. A deleted (missing) user is therefore inactive,
+/// which is what invalidates retained `sid` cookies after account deletion.
+pub async fn user_is_enabled(pool: &DatabasePool, username: &str) -> Result<bool> {
+    if username.trim().is_empty() {
+        return Ok(false);
+    }
+
+    // Match the same name-or-email resolution `find_user_credentials` uses:
+    // custom User documents may be named by UUID while the login string is the
+    // email address.
+    let by_name = pool
+        .execute_sql(
+            r#"SELECT enabled FROM "user" WHERE name = ? LIMIT 1"#,
+            vec![serde_json::Value::String(username.to_string())],
+        )
+        .await?;
+    if let Some(row) = by_name.first() {
+        return Ok(is_enabled_value(row.get("enabled")));
+    }
+
+    let by_email = pool
+        .execute_sql(
+            r#"SELECT enabled FROM "user" WHERE email = ? LIMIT 1"#,
+            vec![serde_json::Value::String(username.to_string())],
+        )
+        .await?;
+    if let Some(row) = by_email.first() {
+        return Ok(is_enabled_value(row.get("enabled")));
+    }
+
+    Ok(false)
 }
 
 fn verify_pbkdf2_sha256(password: &str, hash: &str) -> bool {

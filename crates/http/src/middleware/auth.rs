@@ -39,6 +39,63 @@ fn extract_user_agent(headers: &HeaderMap) -> Option<String> {
         .map(String::from)
 }
 
+/// Authenticate a request from its `sid` cookie.
+///
+/// A session is only accepted while its User document still exists and has
+/// `enabled = 1`. Disabled or deleted accounts are denied here, at every
+/// request boundary, and their stored sessions are purged so a retained
+/// cookie cannot outlive the account.
+async fn authenticate_cookie(state: &AppState, headers: &HeaderMap) -> Option<SessionUser> {
+    let cookie_header = headers.get("cookie").and_then(|h| h.to_str().ok())?;
+    let sid = extract_cookie_value(cookie_header, "sid")?;
+    let (_, pool) = resolve_site_pool(state, headers)?;
+    let store = session::SessionStore::new();
+
+    let session = match store.get(&pool, &sid).await {
+        Ok(Some(session)) if !session.is_expired() => session,
+        _ => return None,
+    };
+
+    match session::user_is_enabled(&pool, &session.user).await {
+        Ok(true) => {}
+        Ok(false) => {
+            // Account containment: the User was disabled or deleted after this
+            // sid was issued. Revoke every session for that account so the
+            // stale cookie cannot authenticate on this or any later request.
+            let _ = store.delete_user_sessions(&pool, &session.user).await;
+            return None;
+        }
+        Err(e) => {
+            // Fail closed if the account state cannot be verified.
+            tracing::warn!(error = %e, "failed to verify session user state");
+            return None;
+        }
+    }
+
+    // Refresh session metadata on every authenticated request so
+    // `last_updated` reflects real activity.
+    let metadata = session::SessionMetadata {
+        ip: extract_client_ip(headers).or_else(|| {
+            session
+                .data
+                .get("session_ip")
+                .and_then(|v| v.as_str().map(String::from))
+        }),
+        user_agent: extract_user_agent(headers).or_else(|| {
+            session
+                .data
+                .get("user_agent")
+                .and_then(|v| v.as_str().map(String::from))
+        }),
+    };
+    let _ = store.refresh_metadata(&pool, &sid, metadata).await;
+
+    Some(SessionUser {
+        user: session.user,
+        sid,
+    })
+}
+
 /// Authenticate a request from its headers.
 ///
 /// Returns a [`SessionUser`] when either a valid `sid` cookie or a valid
@@ -46,39 +103,8 @@ fn extract_user_agent(headers: &HeaderMap) -> Option<String> {
 /// are invalid or missing, returns `None` (Guest).
 pub async fn authenticate_request(state: &AppState, headers: &HeaderMap) -> Option<SessionUser> {
     // 1. Cookie session.
-    if let Some(cookie_header) = headers.get("cookie").and_then(|h| h.to_str().ok()) {
-        if let Some(sid) = extract_cookie_value(cookie_header, "sid") {
-            let pool = resolve_site_pool(state, headers).map(|(_, p)| p);
-            if let Some(pool) = pool {
-                let store = session::SessionStore::new();
-                match store.get(&pool, &sid).await {
-                    Ok(Some(session)) if !session.is_expired() => {
-                        // Refresh session metadata on every authenticated
-                        // request so `last_updated` reflects real activity.
-                        let metadata = session::SessionMetadata {
-                            ip: extract_client_ip(headers).or_else(|| {
-                                session
-                                    .data
-                                    .get("session_ip")
-                                    .and_then(|v| v.as_str().map(String::from))
-                            }),
-                            user_agent: extract_user_agent(headers).or_else(|| {
-                                session
-                                    .data
-                                    .get("user_agent")
-                                    .and_then(|v| v.as_str().map(String::from))
-                            }),
-                        };
-                        let _ = store.refresh_metadata(&pool, &sid, metadata).await;
-                        return Some(SessionUser {
-                            user: session.user.clone(),
-                            sid: sid.clone(),
-                        });
-                    }
-                    _ => {}
-                }
-            }
-        }
+    if let Some(user) = authenticate_cookie(state, headers).await {
+        return Some(user);
     }
 
     // 2. Bearer token.
@@ -86,15 +112,12 @@ pub async fn authenticate_request(state: &AppState, headers: &HeaderMap) -> Opti
         if let Some(token) = auth_header.strip_prefix("Bearer ").map(str::trim) {
             let pool = resolve_site_pool(state, headers).map(|(_, p)| p);
             if let Some(pool) = pool {
-                match kiff_logger::verify_bearer_token(&pool, token).await {
-                    Ok(Some(verified)) => {
-                        let _ = kiff_logger::touch_token(&pool, &verified.name).await;
-                        return Some(SessionUser {
-                            user: format!("token:{}", verified.token_name),
-                            sid: String::new(),
-                        });
-                    }
-                    _ => {}
+                if let Ok(Some(verified)) = kiff_logger::verify_bearer_token(&pool, token).await {
+                    let _ = kiff_logger::touch_token(&pool, &verified.name).await;
+                    return Some(SessionUser {
+                        user: format!("token:{}", verified.token_name),
+                        sid: String::new(),
+                    });
                 }
             }
         }
