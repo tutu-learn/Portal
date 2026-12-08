@@ -67,10 +67,17 @@ impl RustApp for KiffLoggerApp {
     }
 
     fn workspaces(&self) -> Vec<WorkspaceFixture> {
-        vec![WorkspaceFixture::new(
-            "Kiff Logger",
-            include_str!("workspaces/kiff_logger/kiff_logger.json"),
-        )]
+        vec![
+            WorkspaceFixture::new(
+                "Kiff Logger",
+                include_str!("workspaces/kiff_logger/kiff_logger.json"),
+            ),
+            // Default workspace for system administrators. The app name is
+            // not a registered app, so the desk hides it from non-admins
+            // (they only see workspaces of registered apps).
+            WorkspaceFixture::new("Admin", include_str!("workspaces/admin/admin.json"))
+                .with_app("anri_admin"),
+        ]
     }
 
     fn pages(&self) -> Vec<PageFixture> {

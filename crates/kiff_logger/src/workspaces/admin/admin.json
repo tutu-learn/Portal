@@ -1,0 +1,143 @@
+{
+    "name": "Admin",
+    "doctype": "Workspace",
+    "label": "Admin",
+    "title": "Admin",
+    "module": "KiffLogger",
+    "app": "anri_admin",
+    "icon": "setting",
+    "public": 1,
+    "is_hidden": 0,
+    "restrict_to_domain": null,
+    "sequence_id": 0.5,
+    "content": "[{\"id\":\"adm-header\",\"type\":\"header\",\"data\":{\"text\":\"<span class=\\\"h4\\\">Admin</span>\",\"col\":12}},{\"id\":\"adm-sub\",\"type\":\"paragraph\",\"data\":{\"text\":\"Users, roles, sign-in providers and sessions for system administrators.\",\"col\":12}},{\"id\":\"adm-shortcut-1\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Users\",\"col\":3}},{\"id\":\"adm-shortcut-2\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Roles\",\"col\":3}},{\"id\":\"adm-shortcut-3\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Authentication\",\"col\":3}},{\"id\":\"adm-shortcut-4\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"Sessions\",\"col\":3}},{\"id\":\"adm-shortcut-5\",\"type\":\"shortcut\",\"data\":{\"shortcut_name\":\"SQL Console\",\"col\":3}},{\"id\":\"adm-spacer\",\"type\":\"spacer\",\"data\":{\"col\":12}},{\"id\":\"adm-card-access\",\"type\":\"card\",\"data\":{\"card_name\":\"Users & Access\",\"col\":6}},{\"id\":\"adm-card-system\",\"type\":\"card\",\"data\":{\"card_name\":\"System\",\"col\":6}}]",
+    "links": [
+        {
+            "type": "Link",
+            "label": "Users",
+            "link_type": "URL",
+            "link_to": "/admin/users",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Roles",
+            "link_type": "URL",
+            "link_to": "/admin/roles",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Authentication",
+            "link_type": "URL",
+            "link_to": "/admin/auth",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Sessions",
+            "link_type": "URL",
+            "link_to": "/admin/sessions",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "SQL Console",
+            "link_type": "URL",
+            "link_to": "/admin/sql",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Card Break",
+            "label": "Users & Access",
+            "link_type": "DocType",
+            "link_count": 4,
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Users",
+            "link_type": "URL",
+            "link_to": "/admin/users",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Roles",
+            "link_type": "URL",
+            "link_to": "/admin/roles",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Authentication",
+            "link_type": "URL",
+            "link_to": "/admin/auth",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Sessions",
+            "link_type": "URL",
+            "link_to": "/admin/sessions",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Card Break",
+            "label": "System",
+            "link_type": "DocType",
+            "link_count": 2,
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "SQL Console",
+            "link_type": "URL",
+            "link_to": "/admin/sql",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        },
+        {
+            "type": "Link",
+            "label": "Log Entries",
+            "link_type": "DocType",
+            "link_to": "Kiff Log Entry",
+            "hidden": 0,
+            "is_query_report": 0,
+            "onboard": 0
+        }
+    ],
+    "charts": [],
+    "number_cards": [],
+    "shortcuts": [],
+    "quick_lists": [],
+    "roles": [],
+    "owner": "Administrator",
+    "modified_by": "Administrator",
+    "creation": "2026-12-08 12:00:00",
+    "modified": "2026-12-08 12:00:00",
+    "docstatus": 0
+}

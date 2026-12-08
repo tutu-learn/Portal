@@ -65,7 +65,8 @@
     </cargoProject>
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="4684e4c7-ef78-45ba-9720-ae3a5fd616dd" name="Changes" comment="Polish social login buttons and OAuth authorize URLs">
+    <list default="true" id="4684e4c7-ef78-45ba-9720-ae3a5fd616dd" name="Changes" comment="fix(auth): revoke stale sessions for disabled users&#10;&#10;- Reject Kiff Logger cookie sessions when the User is disabled or deleted.&#10;- Add Frappe-compatible session list and clear API handlers.&#10;- Add strict harness config and security fix report.">
+      <change beforePath="$PROJECT_DIR$/.idea/Portal.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/Portal.iml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
@@ -74,7 +75,7 @@
     <option name="LAST_RESOLUTION" value="IGNORE" />
   </component>
   <component name="EmbeddingIndexingInfo">
-    <option name="cachedIndexableFilesCount" value="546" />
+    <option name="cachedIndexableFilesCount" value="552" />
     <option name="fileBasedEmbeddingIndicesEnabled" value="true" />
   </component>
   <component name="Git.Settings">
@@ -167,29 +168,29 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "CidrDebugProfileConversion": "true",
-    "ModuleVcsDetector.initialDetectionPerformed": "true",
-    "RunOnceActivity.MCP Project settings loaded": "true",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "RunOnceActivity.rust.reset.selective.auto.import": "true",
-    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
-    "codeWithMe.voiceChat.enabledByDefault": "false",
-    "git-widget-placeholder": "master",
-    "last_opened_file_path": "/Users/johannnefdt/RustroverProjects/PortalAnri/Portal",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "org.rust.cargo.project.model.PROJECT_DISCOVERY": "true",
-    "org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon": "",
-    "org.rust.first.attach.projects": "true",
-    "ts.external.directory.path": "/Users/johannnefdt/Applications/RustRover.app/Contents/plugins/javascript-plugin/jsLanguageServicesImpl/external"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;CidrDebugProfileConversion&quot;: &quot;true&quot;,
+    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.rust.reset.selective.auto.import&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;master&quot;,
+    &quot;last_opened_file_path&quot;: &quot;/Users/johannnefdt/RustroverProjects/PortalAnri/Portal&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;org.rust.cargo.project.model.PROJECT_DISCOVERY&quot;: &quot;true&quot;,
+    &quot;org.rust.cargo.project.model.impl.CargoExternalSystemProjectAware.subscribe.first.balloon&quot;: &quot;&quot;,
+    &quot;org.rust.first.attach.projects&quot;: &quot;true&quot;,
+    &quot;ts.external.directory.path&quot;: &quot;/Users/johannnefdt/Applications/RustRover.app/Contents/plugins/javascript-plugin/jsLanguageServicesImpl/external&quot;
   }
-}]]></component>
+}</component>
   <component name="RustProjectSettings">
     <option name="toolchainHomeDirectory" value="$USER_HOME$/.cargo/bin" />
   </component>
@@ -218,6 +219,9 @@
     <MESSAGE value="Refactor `demo` configuration references; update related logging and conditions." />
     <MESSAGE value="Refactor: Consolidate demo configuration structure and remove unused test file" />
     <MESSAGE value="Polish social login buttons and OAuth authorize URLs" />
-    <option name="LAST_COMMIT_MESSAGE" value="Polish social login buttons and OAuth authorize URLs" />
+    <MESSAGE value="Contain disabled User sessions and add admin revocation&#10;&#10;- Reject login/session creation for disabled or deleted Users.&#10;- Revoke existing sessions when User accounts are disabled or deleted.&#10;- Add session listing and clearing endpoints plus admin routes." />
+    <MESSAGE value="Revoke sessions for disabled and deleted users&#10;&#10;- Re-check user enabled state when resolving sessions and purge stale sessions.&#10;- Add admin session listing and clearing API methods.&#10;- Document the account-containment fix and harness config." />
+    <MESSAGE value="fix(auth): revoke stale sessions for disabled users&#10;&#10;- Reject Kiff Logger cookie sessions when the User is disabled or deleted.&#10;- Add Frappe-compatible session list and clear API handlers.&#10;- Add strict harness config and security fix report." />
+    <option name="LAST_COMMIT_MESSAGE" value="fix(auth): revoke stale sessions for disabled users&#10;&#10;- Reject Kiff Logger cookie sessions when the User is disabled or deleted.&#10;- Add Frappe-compatible session list and clear API handlers.&#10;- Add strict harness config and security fix report." />
   </component>
 </project>

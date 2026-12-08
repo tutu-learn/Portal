@@ -1,4 +1,4 @@
-use crate::handlers::{admin_sessions, admin_users, api, auth, desk, files, home_page, permissions, socketio, sql_console, thruster};
+use crate::handlers::{admin_auth, admin_roles, admin_sessions, admin_users, api, auth, desk, files, home_page, permissions, socketio, sql_console, thruster};
 use crate::websocket::ws_handler;
 use crate::AppState;
 use axum::{
@@ -55,6 +55,18 @@ pub fn create_router() -> Router<AppState> {
         .route("/admin/sessions/list", get(admin_sessions::list))
         .route("/admin/sessions/kill", post(admin_sessions::kill))
         // Admin user management (Administrator / System Manager).
+        .route("/admin/auth", get(admin_auth::page))
+        .route("/admin/auth/list", get(admin_auth::list))
+        .route("/admin/auth/save", post(admin_auth::save))
+        .route("/admin/auth/toggle", post(admin_auth::toggle))
+        .route("/admin/auth/delete", post(admin_auth::delete))
+        .route("/admin/roles", get(admin_roles::page))
+        .route("/admin/roles/list", get(admin_roles::list))
+        .route("/admin/roles/detail", get(admin_roles::detail))
+        .route("/admin/roles/create", post(admin_roles::create))
+        .route("/admin/roles/update", post(admin_roles::update))
+        .route("/admin/roles/delete", post(admin_roles::delete))
+        .route("/admin/roles/members", post(admin_roles::members))
         .route("/admin/users", get(admin_users::page))
         .route("/admin/users/list", get(admin_users::list))
         .route("/admin/users/roles", get(admin_users::roles))

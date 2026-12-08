@@ -19,7 +19,7 @@
   h1 { font-size:20px; margin:0; font-weight:650; letter-spacing:-.01em; }
   .sub { color:var(--dim); font-size:13px; }
   .spacer { flex:1; }
-  .btn { background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+  .btn { color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:7px;
     padding:7px 13px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
   .btn:hover { border-color:#445066; background:#2a2f39; }
   .btn:disabled { opacity:.45; cursor:default; }
@@ -78,6 +78,8 @@
     </div>
     <div class="spacer"></div>
     <a class="btn" href="/admin/users">Users</a>
+    <a class="btn" href="/admin/auth">Authentication</a>
+    <a class="btn" href="/admin/roles">Roles</a>
     <button class="btn" id="back">Back to Desk</button>
     <button class="btn" id="refresh">Refresh</button>
     <button class="btn danger" id="kill-all">Kill all sessions</button>

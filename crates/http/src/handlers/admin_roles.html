@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Roles · Anri</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --bg:#14161a; --panel:#1b1e24; --panel2:#22262e; --border:#2f3540;
+    --text:#e6e9ef; --dim:#98a1b3; --accent:#c9ced4; --accent2:#e1e4e8;
+    --danger:#e5534b; --danger2:#ff6b62; --ok:#3fb950; --warn:#d29922;
+  }
+  * { box-sizing:border-box; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--text);
+    font:14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  button,input,select { font:inherit; color:inherit; }
+  #page { max-width:1320px; margin:0 auto; padding:24px 20px 70px; }
+  header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:18px; }
+  h1 { font-size:20px; margin:0; font-weight:650; letter-spacing:-.01em; }
+  .sub { color:var(--dim); font-size:13px; }
+  .spacer { flex:1; }
+  .btn { color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+    padding:7px 13px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
+  .btn:hover { border-color:#454b53; background:#2b3036; }
+  .btn:disabled { opacity:.45; cursor:default; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#15181b; font-weight:600; }
+  .btn.primary:hover { background:var(--accent2); border-color:var(--accent2); }
+  .btn.danger { color:#ffd7d4; border-color:#65312d; background:#3a1e1c; }
+  .btn.danger:hover { background:#4d2522; border-color:var(--danger); }
+  .btn.small { padding:4px 9px; font-size:12px; border-radius:6px; }
+  .stats { display:flex; gap:10px; flex-wrap:wrap; margin-bottom:14px; }
+  .stat { background:var(--panel); border:1px solid var(--border); border-radius:9px; padding:10px 14px; min-width:145px; }
+  .stat b { display:block; font-size:20px; font-weight:650; }
+  .stat span { color:var(--dim); font-size:12px; }
+  .toolbar { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+  input[type=search], input[type=text], input[type=email], input[type=password], select {
+    background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+    padding:8px 12px; color:var(--text); outline:0; }
+  input[type=search] { min-width:300px; }
+  input:focus, select:focus { border-color:var(--accent); }
+  #status { color:var(--dim); font-size:13px; margin-left:auto; }
+  #status.err { color:#ff8f88; }
+  #status.ok { color:#7ee787; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:11px; overflow:hidden; }
+  table { width:100%; border-collapse:collapse; }
+  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { font-size:11px; text-transform:uppercase; letter-spacing:.07em; color:var(--dim);
+    background:var(--panel2); position:sticky; top:0; z-index:1; }
+  tbody tr:hover { background:#1f232b; }
+  tbody tr:last-child td { border-bottom:0; }
+  td.name { font-weight:600; }
+  td.mono, .mono { font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; }
+  .muted { color:var(--dim); }
+  .roles { display:flex; gap:4px; flex-wrap:wrap; max-width:320px; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px;
+    background:#242b36; border:1px solid #333c4a; color:#c7d0e0; }
+  .tag.more { background:#2c3442; border-color:#465268; color:#aeb9cc; cursor:default; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; border:1px solid; }
+  .pill.on { background:#1f3a28; color:#7ee787; border-color:#2d5a3c; }
+  .pill.off { background:#3a1e1c; color:#ff9d96; border-color:#65312d; }
+  .actions { display:flex; gap:6px; justify-content:flex-end; flex-wrap:wrap; }
+  .empty { padding:44px 20px; text-align:center; color:var(--dim); }
+  .empty b { display:block; color:var(--text); margin-bottom:5px; font-size:15px; }
+  dialog { border:1px solid var(--border); border-radius:12px; background:var(--panel); color:var(--text);
+    padding:0; max-width:560px; width:calc(100% - 40px); }
+  dialog::backdrop { background:#000a; }
+  .dlg-body { padding:22px; }
+  .dlg-body h2 { margin:0 0 6px; font-size:18px; }
+  .dlg-body .hint { color:var(--dim); margin:0 0 18px; font-size:13px; }
+  .dlg-body label, .dlg-body .hint { user-select:none; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .field { display:flex; flex-direction:column; gap:5px; margin-bottom:12px; }
+  .field label { font-size:12px; color:var(--dim); }
+  .field input, .field select { width:100%; }
+  .field-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .field-head label { font-size:12px; color:var(--dim); }
+  .role-count { color:var(--dim); font-size:11px; }
+  .role-search { width:100%; min-height:34px; }
+  .checks { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:4px 10px;
+    max-height:190px; overflow:auto; background:var(--panel2); border:1px solid var(--border);
+    border-radius:8px; padding:8px; }
+  .checks label { display:grid; grid-template-columns:16px minmax(0, 1fr); align-items:center;
+    column-gap:9px; font-size:13px; color:var(--text);
+    padding:5px 6px; border-radius:5px; cursor:pointer; }
+  .checks label:hover { background:#2a3039; }
+  .checks label input[type=checkbox], .row-inline input[type=checkbox], #f-enabled {
+    width:16px; min-width:16px; height:16px; flex:0 0 16px; margin:0;
+    accent-color:var(--accent); }
+  .checks label input:disabled { cursor:default; }
+  .checks label input:disabled + span { color:var(--dim); }
+  .checks::-webkit-scrollbar { width:10px; }
+  .checks::-webkit-scrollbar-track { background:var(--panel2); }
+  .checks::-webkit-scrollbar-thumb { background:#3b4555; border-radius:5px; }
+  .row-inline { display:flex; align-items:center; gap:8px; }
+  .dlg-actions { display:flex; gap:10px; justify-content:flex-end; margin-top:18px; }
+  .err-line { color:#ff9d96; font-size:13px; min-height:18px; margin-top:6px; }
+  @media (max-width:860px) {
+    th:nth-child(4), td:nth-child(4), th:nth-child(6), td:nth-child(6) { display:none; }
+    .grid2 { grid-template-columns:1fr; }
+  }
+  textarea { background:var(--panel2); border:1px solid var(--border); border-radius:7px; padding:8px 12px;
+    color:var(--text); outline:0; width:100%; min-height:84px; resize:vertical;
+    font:12px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  textarea:focus { border-color:var(--accent); }
+  details { margin:4px 0 12px; }
+  summary { cursor:pointer; color:var(--dim); font-size:12px; margin-bottom:10px; user-select:none; }
+  .copy-row { display:flex; gap:8px; }
+  .copy-row input { flex:1; font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size:12px; }
+  .note { color:var(--dim); font-size:12px; margin:-6px 0 12px; }
+  dialog { max-width:640px; }
+  .dlg-body { max-height:86vh; overflow:auto; }
+  dialog.wide { max-width:1080px; }
+  .tabs { display:flex; gap:6px; border-bottom:1px solid var(--border); margin:0 -22px 16px; padding:0 22px; }
+  .tab { background:none; border:0; border-bottom:2px solid transparent; padding:9px 12px; color:var(--dim); cursor:pointer; font-weight:600; }
+  .tab.active { color:var(--text); border-bottom-color:var(--accent); }
+  .tab .count { color:var(--dim); font-weight:400; margin-left:4px; }
+  .matrix-wrap { overflow:auto; max-height:46vh; border:1px solid var(--border); border-radius:9px; }
+  .matrix th, .matrix td { padding:7px 8px; text-align:center; white-space:nowrap; }
+  .matrix th:first-child, .matrix td:first-child { text-align:left; position:sticky; left:0; background:var(--panel); z-index:1; min-width:210px; }
+  .matrix th:first-child { background:var(--panel2); z-index:2; }
+  .matrix input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent); cursor:pointer; margin:0; }
+  .matrix input[type=checkbox]:disabled { cursor:default; opacity:.5; }
+  .badge { display:inline-block; font-size:10px; padding:0 6px; border-radius:999px; border:1px solid #333c4a; color:#c7d0e0; margin-left:6px; }
+  .addbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  .addbar select { min-width:260px; }
+  .addbar .grow { flex:1; }
+  .member { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:8px 4px; border-bottom:1px solid var(--border); }
+  .member:last-child { border-bottom:0; }
+  .members-list { max-height:44vh; overflow:auto; border:1px solid var(--border); border-radius:9px; padding:0 12px; }
+  .lock { color:var(--dim); font-size:12px; margin-bottom:10px; }
+  .pill.custom { background:#242b36; color:#c7d0e0; border-color:#333c4a; }
+</style>
+</head>
+<body>
+<div id="page">
+  <header>
+    <div>
+      <h1>Roles</h1>
+      <div class="sub">Create roles, decide which DocTypes they can use, and choose who holds them</div>
+    </div>
+    <div class="spacer"></div>
+    <a class="btn" href="/admin/users">Users</a>
+    <a class="btn" href="/admin/auth">Authentication</a>
+    <a class="btn" href="/admin/sessions">Sessions</a>
+    <button class="btn" id="back">Back to Desk</button>
+    <button class="btn" id="refresh">Refresh</button>
+    <button class="btn primary" id="add">Add role</button>
+  </header>
+
+  <div class="stats">
+    <div class="stat"><b id="total">–</b><span>roles</span></div>
+    <div class="stat"><b id="custom">–</b><span>custom roles</span></div>
+    <div class="stat"><b id="disabled">–</b><span>disabled</span></div>
+  </div>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="Filter roles…" autocomplete="off">
+    <div id="status">Loading…</div>
+  </div>
+
+  <div class="card">
+    <table>
+      <thead>
+        <tr>
+          <th>Role</th>
+          <th>Desk access</th>
+          <th>Members</th>
+          <th>DocType rules</th>
+          <th>Status</th>
+          <th style="text-align:right">Actions</th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <div class="empty" id="empty" hidden><b>No roles found</b>Adjust the filter or add a role.</div>
+  </div>
+</div>
+
+<dialog id="new-dialog">
+  <form class="dlg-body" id="new-form">
+    <h2>Add role</h2>
+    <p class="hint">Creates a custom role. Add DocType permissions and members after it is created.</p>
+    <div class="field">
+      <label for="n-name">Role name</label>
+      <input id="n-name" type="text" required maxlength="60" autocomplete="off" placeholder="e.g. Compliance Auditor">
+    </div>
+    <div class="row-inline"><input type="checkbox" id="n-desk" checked><label for="n-desk">Desk access (can open the desk)</label></div>
+    <div class="err-line" id="new-error"></div>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="new-cancel">Cancel</button>
+      <button type="submit" class="btn primary" id="new-submit">Create role</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="manage-dialog" class="wide">
+  <div class="dlg-body">
+    <h2 id="m-title">Role</h2>
+    <p class="hint" id="m-hint"></p>
+    <div class="tabs">
+      <button class="tab active" data-tab="perms">DocType permissions<span class="count" id="c-perms"></span></button>
+      <button class="tab" data-tab="members">Members<span class="count" id="c-members"></span></button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </div>
+
+    <section id="tab-perms">
+      <div class="addbar">
+        <select id="p-doctype"></select>
+        <select id="p-level">
+          <option value="read">Read only</option>
+          <option value="rw">Read &amp; write</option>
+          <option value="full">Read, write, create, delete</option>
+        </select>
+        <button class="btn primary" id="p-add">Add DocType</button>
+        <span class="grow"></span>
+        <input id="p-filter" type="search" placeholder="Filter DocTypes…" autocomplete="off">
+      </div>
+      <div class="matrix-wrap card">
+        <table class="matrix">
+          <thead id="m-head"></thead>
+          <tbody id="m-body"></tbody>
+        </table>
+        <div class="empty" id="m-empty" hidden><b>No DocType permissions</b>This role cannot access any DocType yet. Add one above.</div>
+      </div>
+    </section>
+
+    <section id="tab-members" hidden>
+      <div class="lock" id="mem-lock" hidden>Members of built-in roles are managed on the Users page.</div>
+      <div class="addbar" id="mem-add">
+        <select id="u-select"></select>
+        <button class="btn primary" id="u-add">Add member</button>
+      </div>
+      <div class="members-list" id="mem-list"></div>
+    </section>
+
+    <section id="tab-settings" hidden>
+      <div class="lock" id="set-lock" hidden>This is a built-in role. It cannot be disabled, deleted or have desk access removed.</div>
+      <div class="row-inline" style="margin-bottom:10px"><input type="checkbox" id="s-desk"><label for="s-desk">Desk access</label></div>
+      <div class="row-inline" style="margin-bottom:10px"><input type="checkbox" id="s-disabled"><label for="s-disabled">Disabled</label></div>
+      <button class="btn primary" id="s-save">Save settings</button>
+    </section>
+
+    <div class="err-line" id="m-error"></div>
+    <div class="dlg-actions"><button type="button" class="btn" id="m-close">Close</button></div>
+  </div>
+</dialog>
+
+<dialog id="confirm-dialog">
+  <div class="dlg-body">
+    <h2 id="confirm-title">Are you sure?</h2>
+    <p class="hint" id="confirm-text"></p>
+    <div class="dlg-actions">
+      <button type="button" class="btn" id="confirm-cancel">Cancel</button>
+      <button type="button" class="btn danger" id="confirm-ok">Confirm</button>
+    </div>
+  </div>
+</dialog>
+
+<script>
+(function () {
+  'use strict';
+  var PT = ['read','write','create','delete','submit','cancel','amend','report','export','import','share','print','email'];
+  var LEVEL = { read: ['read'], rw: ['read','write'], full: ['read','write','create','delete'] };
+  var roles = [], current = null, detail = null, pendingAction = null;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  function setStatus(t, c) { $('status').textContent = t; $('status').className = c || ''; }
+
+  function req(url, payload) {
+    var opts = { credentials: 'same-origin', headers: { 'Accept': 'application/json' } };
+    if (payload !== undefined) {
+      opts.method = 'POST';
+      opts.headers['Content-Type'] = 'application/json';
+      opts.headers['X-Requested-With'] = 'XMLHttpRequest';
+      opts.body = JSON.stringify(payload);
+    }
+    return fetch(url, opts).then(function (r) {
+      if (r.status === 401) { location.href = '/login?redirect-to=%2Fadmin%2Froles'; throw new Error('redirecting'); }
+      return r.json().catch(function () { return {}; }).then(function (b) {
+        if (!r.ok) throw new Error(b && (b.error || b.message) ? (b.error || b.message) : 'request failed');
+        return b;
+      });
+    });
+  }
+  // The native permission-manager endpoints take string values.
+  function permCall(method, args) {
+    var o = {}; Object.keys(args).forEach(function (k) { o[k] = String(args[k]); });
+    return req('/api/method/frappe.core.page.permission_manager.permission_manager.' + method, o);
+  }
+
+  /* ---------- roles list ---------- */
+  function render() {
+    var q = $('search').value.trim().toLowerCase();
+    var vis = roles.filter(function (r) { return !q || r.name.toLowerCase().indexOf(q) !== -1; });
+    $('total').textContent = roles.length;
+    $('custom').textContent = roles.filter(function (r) { return r.is_custom; }).length;
+    $('disabled').textContent = roles.filter(function (r) { return r.disabled; }).length;
+    $('empty').hidden = vis.length > 0;
+    $('rows').innerHTML = vis.map(function (r) {
+      var n = esc(r.name);
+      return '<tr><td class="name">' + n + (r.is_custom ? ' <span class="pill custom">custom</span>' : '') +
+        (r.protected ? ' <span class="badge">built-in</span>' : '') + '</td>' +
+        '<td>' + (r.desk_access ? 'Yes' : 'No') + '</td>' +
+        '<td class="mono">' + r.members + '</td><td class="mono">' + r.rules + '</td>' +
+        '<td><span class="pill ' + (r.disabled ? 'off' : 'on') + '">' + (r.disabled ? 'Disabled' : 'Enabled') + '</span></td>' +
+        '<td><div class="actions"><button class="btn small primary" data-manage="' + n + '">Manage</button>' +
+        '<button class="btn small danger" data-delete="' + n + '"' + (r.protected ? ' disabled' : '') + '>Delete</button></div></td></tr>';
+    }).join('');
+  }
+
+  function load() {
+    setStatus('Loading…');
+    return req('/admin/roles/list').then(function (d) {
+      roles = d.message || []; render(); setStatus('Updated ' + new Date().toLocaleTimeString(), 'ok');
+    }).catch(function (e) { if (e.message !== 'redirecting') setStatus('Failed to load roles: ' + e.message, 'err'); });
+  }
+
+  /* ---------- manage dialog ---------- */
+  function showTab(t) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.classList.toggle('active', b.dataset.tab === t); });
+    ['perms','members','settings'].forEach(function (k) { $('tab-' + k).hidden = k !== t; });
+  }
+
+  function loadDetail() {
+    return req('/admin/roles/detail?name=' + encodeURIComponent(current.name)).then(function (d) {
+      detail = d.message; renderDetail();
+    });
+  }
+
+  function renderDetail() {
+    var prot = detail.protected;
+    $('m-title').textContent = detail.name;
+    $('m-hint').textContent = prot ? 'Built-in role · its DocType permissions can be edited, its settings and members are locked.' : 'Custom role';
+    $('c-perms').textContent = ' (' + detail.permissions.length + ')';
+    $('c-members').textContent = ' (' + detail.members.length + ')';
+
+    // permissions matrix
+    $('m-head').innerHTML = '<tr><th>DocType</th>' + PT.map(function (p) { return '<th title="' + p + '">' + p + '</th>'; }).join('') + '<th></th></tr>';
+    var f = $('p-filter').value.trim().toLowerCase();
+    var rows = detail.permissions.filter(function (p) { return !f || p.doctype.toLowerCase().indexOf(f) !== -1; });
+    $('m-empty').hidden = detail.permissions.length > 0;
+    $('m-body').innerHTML = rows.map(function (p, i) {
+      var key = 'data-dt="' + esc(p.doctype) + '" data-lvl="' + p.permlevel + '" data-own="' + p.if_owner + '"';
+      return '<tr><td class="name">' + esc(p.doctype) +
+        (p.permlevel ? '<span class="badge">level ' + p.permlevel + '</span>' : '') +
+        (p.if_owner ? '<span class="badge">own records</span>' : '') + '</td>' +
+        PT.map(function (pt) { return '<td><input type="checkbox" ' + key + ' data-pt="' + pt + '"' + (p[pt] ? ' checked' : '') + '></td>'; }).join('') +
+        '<td><button class="btn small danger" data-rm="1" ' + key + '>Remove</button></td></tr>';
+    }).join('');
+    var have = {}; detail.permissions.forEach(function (p) { if (!p.permlevel && !p.if_owner) have[p.doctype] = true; });
+    $('p-doctype').innerHTML = '<option value="">Select a DocType…</option>' + detail.doctypes.filter(function (d) { return !have[d]; })
+      .map(function (d) { return '<option>' + esc(d) + '</option>'; }).join('');
+
+    // members
+    $('mem-lock').hidden = !prot;
+    $('mem-add').hidden = prot;
+    var hold = {}; detail.members.forEach(function (m) { hold[m.name] = true; });
+    $('u-select').innerHTML = '<option value="">Select a user…</option>' + detail.users.filter(function (u) { return !hold[u.name]; })
+      .map(function (u) { return '<option value="' + esc(u.name) + '">' + esc(u.full_name ? u.full_name + ' — ' + u.name : u.name) + '</option>'; }).join('');
+    $('mem-list').innerHTML = detail.members.length ? detail.members.map(function (m) {
+      return '<div class="member"><div><b>' + esc(m.full_name || m.name) + '</b> <span class="muted mono">' + esc(m.name) + '</span>' +
+        (m.enabled ? '' : ' <span class="pill off">disabled</span>') + '</div>' +
+        (prot ? '' : '<button class="btn small danger" data-rmuser="' + esc(m.name) + '">Remove</button>') + '</div>';
+    }).join('') : '<div class="empty">No users hold this role.</div>';
+
+    // settings
+    $('s-desk').checked = current.desk_access; $('s-disabled').checked = current.disabled;
+    $('s-desk').disabled = prot; $('s-disabled').disabled = prot; $('s-save').disabled = prot;
+    $('set-lock').hidden = !prot;
+  }
+
+  function openManage(name) {
+    current = roles.filter(function (r) { return r.name === name; })[0];
+    if (!current) return;
+    $('m-error').textContent = ''; $('p-filter').value = ''; showTab('perms');
+    loadDetail().then(function () { if (!$('manage-dialog').open) $('manage-dialog').showModal(); })
+      .catch(function (e) { setStatus(e.message, 'err'); });
+  }
+  function refreshAfter(msg) {
+    return Promise.all([load(), detail ? loadDetail() : null]).then(function () {
+      current = roles.filter(function (r) { return r.name === current.name; })[0] || current;
+      renderDetail(); if (msg) setStatus(msg, 'ok');
+    });
+  }
+  function mErr(e) { $('m-error').textContent = e.message; }
+
+  $('m-body').addEventListener('change', function (ev) {
+    var el = ev.target; if (!el.dataset.pt) return;
+    $('m-error').textContent = '';
+    permCall('update', { doctype: el.dataset.dt, role: current.name, permlevel: el.dataset.lvl, ptype: el.dataset.pt, value: el.checked ? 1 : 0, if_owner: el.dataset.own })
+      .then(function () { return refreshAfter('Permission saved'); })
+      .catch(function (e) { el.checked = !el.checked; mErr(e); });
+  });
+  $('m-body').addEventListener('click', function (ev) {
+    var el = ev.target.closest('button'); if (!el || !el.dataset.rm) return;
+    confirmAction('Remove DocType access?', current.name + ' will no longer have any of these permissions on ' + el.dataset.dt + '.',
+      function () { return permCall('remove', { doctype: el.dataset.dt, role: current.name, permlevel: el.dataset.lvl, if_owner: el.dataset.own }).then(function () { return refreshAfter('Permission removed'); }); });
+  });
+  $('p-add').addEventListener('click', function () {
+    var dt = $('p-doctype').value; if (!dt) { $('m-error').textContent = 'Select a DocType first.'; return; }
+    $('m-error').textContent = '';
+    var extra = LEVEL[$('p-level').value].filter(function (p) { return p !== 'read'; });
+    permCall('add', { parent: dt, role: current.name, permlevel: 0 })
+      .then(function () {
+        return extra.reduce(function (p, pt) {
+          return p.then(function () { return permCall('update', { doctype: dt, role: current.name, permlevel: 0, ptype: pt, value: 1, if_owner: 0 }); });
+        }, Promise.resolve());
+      })
+      .then(function () { return refreshAfter('Added ' + dt); }).catch(mErr);
+  });
+  $('p-filter').addEventListener('input', function () { if (detail) renderDetail(); });
+
+  $('u-add').addEventListener('click', function () {
+    var u = $('u-select').value; if (!u) { $('m-error').textContent = 'Select a user first.'; return; }
+    $('m-error').textContent = '';
+    req('/admin/roles/members', { name: current.name, add: [u] }).then(function () { return refreshAfter('Member added'); }).catch(mErr);
+  });
+  $('mem-list').addEventListener('click', function (ev) {
+    var el = ev.target.closest('button'); if (!el || !el.dataset.rmuser) return;
+    var u = el.dataset.rmuser;
+    confirmAction('Remove member?', u + ' will lose the ' + current.name + ' role and the access it grants.',
+      function () { return req('/admin/roles/members', { name: current.name, remove: [u] }).then(function () { return refreshAfter('Member removed'); }); });
+  });
+  $('s-save').addEventListener('click', function () {
+    $('m-error').textContent = '';
+    req('/admin/roles/update', { name: current.name, desk_access: $('s-desk').checked, disabled: $('s-disabled').checked })
+      .then(function (r) { return refreshAfter(r.message === 'no changes' ? 'No changes to save' : 'Role updated'); }).catch(mErr);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) { b.addEventListener('click', function () { showTab(b.dataset.tab); }); });
+  $('m-close').addEventListener('click', function () { $('manage-dialog').close(); detail = null; load(); });
+
+  /* ---------- create / delete / confirm ---------- */
+  function confirmAction(title, text, action) {
+    pendingAction = action; $('confirm-title').textContent = title; $('confirm-text').textContent = text; $('confirm-dialog').showModal();
+  }
+  $('confirm-cancel').addEventListener('click', function () { pendingAction = null; $('confirm-dialog').close(); });
+  $('confirm-ok').addEventListener('click', function () {
+    var a = pendingAction; pendingAction = null; $('confirm-dialog').close(); if (!a) return;
+    setStatus('Applying change…');
+    a().catch(function (e) { if ($('manage-dialog').open) mErr(e); setStatus(e.message, 'err'); });
+  });
+
+  $('rows').addEventListener('click', function (ev) {
+    var el = ev.target.closest('button'); if (!el) return;
+    if (el.dataset.manage) openManage(el.dataset.manage);
+    else if (el.dataset.delete) {
+      var n = el.dataset.delete;
+      confirmAction('Delete role?', 'This permanently removes ' + n + ' and all of its DocType permissions. Roles that users still hold cannot be deleted. This cannot be undone.',
+        function () { return req('/admin/roles/delete', { name: n }).then(function () { setStatus('Role deleted', 'ok'); return load(); }); });
+    }
+  });
+  $('add').addEventListener('click', function () { $('n-name').value = ''; $('new-error').textContent = ''; $('new-dialog').showModal(); $('n-name').focus(); });
+  $('new-cancel').addEventListener('click', function () { $('new-dialog').close(); });
+  $('new-form').addEventListener('submit', function (ev) {
+    ev.preventDefault(); $('new-error').textContent = '';
+    var name = $('n-name').value.trim(); if (!name) return;
+    $('new-submit').disabled = true;
+    req('/admin/roles/create', { name: name, desk_access: $('n-desk').checked })
+      .then(function () { $('new-dialog').close(); return load().then(function () { openManage(name); }); })
+      .catch(function (e) { $('new-error').textContent = e.message; })
+      .finally(function () { $('new-submit').disabled = false; });
+  });
+  $('search').addEventListener('input', render);
+  $('refresh').addEventListener('click', load);
+  $('back').addEventListener('click', function () { location.href = '/desk'; });
+  load();
+})();
+</script>
+</body>
+</html>

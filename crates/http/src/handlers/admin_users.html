@@ -7,7 +7,7 @@
 <style>
   :root {
     --bg:#14161a; --panel:#1b1e24; --panel2:#22262e; --border:#2f3540;
-    --text:#e6e9ef; --dim:#98a1b3; --accent:#4f8cff; --accent2:#6aa1ff;
+    --text:#e6e9ef; --dim:#98a1b3; --accent:#c9ced4; --accent2:#e1e4e8;
     --danger:#e5534b; --danger2:#ff6b62; --ok:#3fb950; --warn:#d29922;
   }
   * { box-sizing:border-box; }
@@ -19,11 +19,11 @@
   h1 { font-size:20px; margin:0; font-weight:650; letter-spacing:-.01em; }
   .sub { color:var(--dim); font-size:13px; }
   .spacer { flex:1; }
-  .btn { background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+  .btn { color:var(--text); background:var(--panel2); border:1px solid var(--border); border-radius:7px;
     padding:7px 13px; cursor:pointer; white-space:nowrap; text-decoration:none; display:inline-block; }
-  .btn:hover { border-color:#445066; background:#2a2f39; }
+  .btn:hover { border-color:#454b53; background:#2b3036; }
   .btn:disabled { opacity:.45; cursor:default; }
-  .btn.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  .btn.primary { background:var(--accent); border-color:var(--accent); color:#15181b; font-weight:600; }
   .btn.primary:hover { background:var(--accent2); border-color:var(--accent2); }
   .btn.danger { color:#ffd7d4; border-color:#65312d; background:#3a1e1c; }
   .btn.danger:hover { background:#4d2522; border-color:var(--danger); }
@@ -109,6 +109,8 @@
     </div>
     <div class="spacer"></div>
     <a class="btn" href="/admin/sessions">Sessions</a>
+    <a class="btn" href="/admin/auth">Authentication</a>
+    <a class="btn" href="/admin/roles">Roles</a>
     <button class="btn" id="back">Back to Desk</button>
     <button class="btn" id="refresh">Refresh</button>
     <button class="btn primary" id="add">Add user</button>
