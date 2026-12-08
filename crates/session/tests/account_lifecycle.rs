@@ -230,6 +230,75 @@ async fn deleted_user_cannot_log_in_and_sessions_are_revocable() {
 }
 
 #[tokio::test]
+async fn store_get_revokes_sessions_for_disabled_and_deleted_users() {
+    let (pool, path) = test_pool().await;
+    insert_user(&pool, 1).await;
+
+    let auth = AuthService::new(SessionStore::new());
+    let store = SessionStore::new();
+
+    // Disabled account: reading the session must fail and purge every sid.
+    let disabled_session = auth
+        .login(&pool, "user@example.com", "admin", "localhost")
+        .await
+        .unwrap();
+    pool.execute_sql(
+        r#"UPDATE "user" SET enabled = 0 WHERE name = ?"#,
+        vec![serde_json::Value::String("user@example.com".into())],
+    )
+    .await
+    .unwrap();
+    assert!(store
+        .get(&pool, &disabled_session.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .list_user_sessions(&pool, "user@example.com")
+        .await
+        .unwrap()
+        .is_empty());
+
+    // Deleted account: same guarantee without an explicit revoke call.
+    pool.execute_sql(
+        r#"UPDATE "user" SET enabled = 1 WHERE name = ?"#,
+        vec![serde_json::Value::String("user@example.com".into())],
+    )
+    .await
+    .unwrap();
+    let deleted_session = auth
+        .login(&pool, "user@example.com", "admin", "localhost")
+        .await
+        .unwrap();
+    pool.execute_sql(
+        r#"DELETE FROM "user" WHERE name = ?"#,
+        vec![serde_json::Value::String("user@example.com".into())],
+    )
+    .await
+    .unwrap();
+    assert!(store
+        .get(&pool, &deleted_session.id)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(store
+        .list_user_sessions(&pool, "user@example.com")
+        .await
+        .unwrap()
+        .is_empty());
+    let mirror = pool
+        .execute_sql(
+            r#"SELECT sid FROM "tabSessions" WHERE user = ?"#,
+            vec![serde_json::Value::String("user@example.com".into())],
+        )
+        .await
+        .unwrap();
+    assert!(mirror.is_empty());
+
+    let _ = std::fs::remove_file(path);
+}
+
+#[tokio::test]
 async fn admin_refs_can_list_and_kill_individual_sessions() {
     let (pool, path) = test_pool().await;
     insert_user(&pool, 1).await;

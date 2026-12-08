@@ -136,6 +136,20 @@ impl SessionStore {
             return Ok(None);
         }
 
+        // Account containment at the session-store boundary: a session is
+        // only valid while its User still exists and is enabled. Keeping this
+        // check here (rather than only in the HTTP middleware) means every
+        // caller - including Python shims and future auth surfaces - fails
+        // closed. Disabled/deleted accounts also lose every retained sid.
+        match crate::auth::user_is_enabled(pool, &session.user).await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = self.delete_user_sessions(pool, &session.user).await;
+                return Ok(None);
+            }
+            Err(e) => return Err(e),
+        }
+
         Ok(Some(session))
     }
 

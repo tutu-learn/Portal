@@ -56,21 +56,9 @@ async fn authenticate_cookie(state: &AppState, headers: &HeaderMap) -> Option<Se
         _ => return None,
     };
 
-    match session::user_is_enabled(&pool, &session.user).await {
-        Ok(true) => {}
-        Ok(false) => {
-            // Account containment: the User was disabled or deleted after this
-            // sid was issued. Revoke every session for that account so the
-            // stale cookie cannot authenticate on this or any later request.
-            let _ = store.delete_user_sessions(&pool, &session.user).await;
-            return None;
-        }
-        Err(e) => {
-            // Fail closed if the account state cannot be verified.
-            tracing::warn!(error = %e, "failed to verify session user state");
-            return None;
-        }
-    }
+    // The session store already validates account state (and revokes all
+    // sessions for disabled/deleted users), so reaching this point means the
+    // User still exists and is enabled.
 
     // Refresh session metadata on every authenticated request so
     // `last_updated` reflects real activity.
