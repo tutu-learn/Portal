@@ -162,10 +162,23 @@ pub fn create_router() -> Router<AppState> {
                 Redirect::temporary(&format!("/desk/{}", *path))
             }),
         )
-        .route("/desk", get(desk::serve_desk))
-        .route("/desk/*path", get(desk::serve_desk))
+        .route("/desk", get(desk::serve_desk_dispatch))
+        .route("/desk/*path", get(desk::serve_desk_dispatch))
+        // Escape hatch for reports / advanced Frappe Desk screens that the
+        // custom workspace UI does not implement yet.
+        .route(
+            "/desk-classic",
+            get(|| async { Redirect::temporary("/desk?classic=1") }),
+        )
+        .route(
+            "/desk-classic/*path",
+            get(|axum::extract::OriginalUri(uri): axum::extract::OriginalUri| async move {
+                let path = uri.path().trim_start_matches("/desk-classic");
+                Redirect::temporary(&format!("/desk{}?classic=1", path))
+            }),
+        )
         .route("/thruster/:platform/:filename", get(thruster::serve_binary))
-        .fallback(desk::serve_desk);
+        .fallback(desk::serve_custom_desk);
 
     // crates/http/assets holds the dev/test SPA (index.html, app.js) — a
     // development harness, not a production surface. Serve it from debug

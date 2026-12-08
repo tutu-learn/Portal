@@ -24,6 +24,9 @@ struct LoginRedirectQuery<'a> {
 }
 
 const DESK_TEMPLATE: &str = include_str!("../../assets/desk-template.html");
+const CUSTOM_DESK_TEMPLATE: &str = include_str!("../../assets/custom-desk.html");
+const CUSTOM_DESK_CSS: &str = include_str!("../../assets/custom-desk.css");
+const CUSTOM_DESK_JS: &str = include_str!("../../assets/custom-desk.js");
 
 /// Bundles required by Frappe Desk (from frappe/hooks.py app_include_js / app_include_css)
 const DESK_JS_BUNDLES: &[&str] = &[
@@ -73,8 +76,18 @@ pub async fn serve_desk(
     }
 
     // Per-user home page: an exact / or /desk request redirects to the user's
-    // configured home_page when one is set and is not /desk itself.
-    if uri.path() == "/desk" || uri.path() == "/" {
+    // configured home_page when one is set and is not /desk itself. Classic
+    // mode keeps the Frappe Desk Desktop page instead of bouncing back into
+    // the custom shell.
+    let is_classic = uri
+        .query()
+        .map(|query| {
+            query
+                .split('&')
+                .any(|part| part == "classic=1" || part == "classic=true")
+        })
+        .unwrap_or(false);
+    if !is_classic && (uri.path() == "/desk" || uri.path() == "/") {
         if let Some(ref user_name) = user {
             if let Some((_, pool)) = resolve_site_pool(&state, &headers) {
                 if let Some(target) = get_effective_home_page(
@@ -102,20 +115,7 @@ pub async fn serve_desk(
     // Apps portal). Nothing serves it anymore; bounce it to the Desktop page
     // (roles: All — safe for every authenticated user), otherwise the desk SPA
     // boots there and 404s on getpage?name=sebrus_apps.
-    let standalone_page_redirect = match uri.path() {
-        "/desk/actions-ide" => Some("/audit_ready/actions-ide"),
-        "/desk/ops-portal" => Some("/audit_ready/ops-portal"),
-        "/desk/integrations" => Some("/audit_ready/integrations"),
-        "/desk/user-audit" => Some("/audit_ready/user-audit"),
-        "/desk/time-sheet" => Some("/audit_ready/time-sheet"),
-        "/desk/organogram" => Some("/audit_ready/organogram"),
-        "/desk/server-token-ui" => Some("/kiff_logger/token-ui"),
-        "/desk/s2s-token-ui" => Some("/audit_ready/s2s-token-ui"),
-        "/desk/timesheet-token-ui" => Some("/audit_ready/timesheet-token-ui"),
-        "/sebrus_apps/portal" => Some("/desk/desktop"),
-        _ => None,
-    };
-    if let Some(target) = standalone_page_redirect {
+    if let Some(target) = standalone_page_target(uri.path()) {
         return Redirect::temporary(target).into_response();
     }
 
@@ -187,6 +187,225 @@ pub async fn serve_desk(
         .replace("{{LAYOUT_DIRECTION}}", layout_direction);
 
     axum::response::Html(html).into_response()
+}
+
+/// Known DocType-backed pages that are served as standalone Rust app UIs.
+/// Desk workspace links point at `/desk/<page>`; bounce direct hits to the
+/// standalone page so the custom desk never has to render them.
+fn standalone_page_target(path: &str) -> Option<&'static str> {
+    match path {
+        "/desk/actions-ide" => Some("/audit_ready/actions-ide"),
+        "/desk/ops-portal" => Some("/audit_ready/ops-portal"),
+        "/desk/integrations" => Some("/audit_ready/integrations"),
+        "/desk/user-audit" => Some("/audit_ready/user-audit"),
+        "/desk/time-sheet" => Some("/audit_ready/time-sheet"),
+        "/desk/organogram" => Some("/audit_ready/organogram"),
+        "/desk/server-token-ui" => Some("/kiff_logger/token-ui"),
+        "/desk/s2s-token-ui" => Some("/audit_ready/s2s-token-ui"),
+        "/desk/timesheet-token-ui" => Some("/audit_ready/timesheet-token-ui"),
+        "/sebrus_apps/portal" => Some("/desk/desktop"),
+        _ => None,
+    }
+}
+
+/// Serve the custom workspace desk.
+///
+/// This replaces the Frappe Desk SPA for workspace, list and form routes. The
+/// workspace metadata is the same DocType-backed data the Frappe desk consumes
+/// (`workspace` + child tables), so existing workspace JSON keeps working.
+///
+/// Forms are gated to `Administrator`, `System Manager` and `SQL Executor`
+/// (write-capable SQL access). Everyone else gets workspace pages and
+/// read-only lists.
+pub async fn serve_custom_desk(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+) -> Response {
+    let user = extract_user_from_request(&state, &headers).await;
+
+    if user.is_none() {
+        let redirect_to = uri
+            .path_and_query()
+            .map(|pq| pq.to_string())
+            .unwrap_or_else(|| "/desk".into());
+        let query = serde_urlencoded::to_string(&LoginRedirectQuery {
+            redirect_to: &redirect_to,
+        })
+        .unwrap_or_else(|_| format!("redirect-to={}", redirect_to));
+        let target = custom_login_target(&state.config, Some(&query))
+            .unwrap_or_else(|| format!("/login?{}", query));
+        return Redirect::temporary(&target).into_response();
+    }
+
+    let user_name = user.unwrap_or_default();
+
+    // Per-user home page: an exact / or /desk request redirects to the user's
+    // configured home_page when one is set and is not /desk itself.
+    if uri.path() == "/desk" || uri.path() == "/" {
+        if let Some((_, pool)) = resolve_site_pool(&state, &headers) {
+            if let Some(target) = get_effective_home_page(
+                &pool,
+                &user_name,
+                state.config.auth.custom_home_path.as_deref(),
+            )
+            .await
+            {
+                if !target.is_empty() && target != "/desk" {
+                    return Redirect::temporary(&target).into_response();
+                }
+            }
+        }
+    }
+
+    if let Some(target) = standalone_page_target(uri.path()) {
+        return Redirect::temporary(target).into_response();
+    }
+
+    let (workspace_pages, full_name, can_manage_forms, can_view_sql) =
+        match resolve_site_pool(&state, &headers) {
+            Some((_, pool)) => {
+                let roles = state
+                    .permissions
+                    .get_roles(&pool, &user_name)
+                    .await
+                    .unwrap_or_default();
+                let is_admin = user_name == "Administrator"
+                    || roles.iter().any(|role| role == "System Manager");
+                let can_manage_forms = is_admin || roles.iter().any(|role| role == "SQL Executor");
+                let can_view_sql =
+                    can_manage_forms || roles.iter().any(|role| role == "SQL Viewer");
+                let desk_access = is_admin || roles.iter().any(|role| role == "Desk User");
+
+                let pages = if desk_access {
+                    let blocked_modules = get_blocked_modules(&pool, &user_name)
+                        .await
+                        .unwrap_or_default();
+                    let visible_apps: Option<HashSet<String>> = if is_admin {
+                        None
+                    } else {
+                        Some(
+                            state
+                                .rust_apps
+                                .apps()
+                                .iter()
+                                .map(|app| app.name().to_string())
+                                .collect(),
+                        )
+                    };
+                    match query_boot_data(&pool, &blocked_modules, visible_apps.as_ref()).await {
+                        Ok((workspaces, _, _, _, _)) => {
+                            let (workspaces_value, _, _) =
+                                build_workspace_boot_objects(&workspaces, false);
+                            workspaces_value
+                                .get("pages")
+                                .cloned()
+                                .unwrap_or_else(|| json!([]))
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "failed to load workspaces for custom desk");
+                            json!([])
+                        }
+                    }
+                } else {
+                    json!([])
+                };
+
+                let full_name = user_full_name(&pool, &user_name).await;
+                (pages, full_name, can_manage_forms, can_view_sql)
+            }
+            None => (json!([]), user_name.clone(), false, false),
+        };
+
+    // Forms are privileged: if a non-privileged user deep-links a document
+    // route (`/desk/<doctype>/<name>`), bounce them back to the list instead
+    // of serving the form shell. The APIs still enforce row-level permissions
+    // for any direct request.
+    if !can_manage_forms {
+        if let Some(rest) = uri.path().strip_prefix("/desk/") {
+            let segments: Vec<&str> = rest.split('/').filter(|part| !part.is_empty()).collect();
+            if segments.len() >= 2 {
+                return Redirect::temporary(&format!("/desk/{}", segments[0])).into_response();
+            }
+        }
+    }
+
+    let boot = json!({
+        "user": {
+            "name": user_name,
+            "full_name": full_name,
+        },
+        "can_manage_forms": can_manage_forms,
+        "can_view_sql": can_view_sql,
+        "csrf_token": uuid::Uuid::new_v4().to_string(),
+        "workspaces": workspace_pages,
+    });
+
+    // Never let user-authored workspace content terminate the script tag.
+    let boot_json = script_safe_json(&boot);
+
+    let html = CUSTOM_DESK_TEMPLATE
+        .replace("{{CSS}}", CUSTOM_DESK_CSS)
+        .replace("{{JS}}", CUSTOM_DESK_JS)
+        .replace("{{BOOT_JSON}}", &boot_json);
+
+    axum::response::Html(html).into_response()
+}
+
+/// Serve the custom desk by default, or the original Frappe Desk SPA when
+/// `?classic=1` is present. The classic path keeps reports and any advanced
+/// Desk screens reachable without exposing them in the workspace UI.
+pub async fn serve_desk_dispatch(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
+) -> Response {
+    let classic = uri
+        .query()
+        .map(|query| {
+            query
+                .split('&')
+                .any(|part| part == "classic=1" || part == "classic=true")
+        })
+        .unwrap_or(false);
+
+    if classic {
+        serve_desk(State(state), headers, OriginalUri(uri))
+            .await
+            .into_response()
+    } else {
+        serve_custom_desk(State(state), headers, OriginalUri(uri)).await
+    }
+}
+
+/// Serialize a value for inline injection into a `<script>` block. Workspace
+/// content is user-authored, so `<`, `>`, `&` are escaped to prevent a
+/// `</script>` sequence from terminating the block.
+fn script_safe_json(value: &Value) -> String {
+    serde_json::to_string(value)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+}
+
+async fn user_full_name(pool: &orm::DatabasePool, user: &str) -> String {
+    match pool
+        .execute_sql(
+            r#"SELECT full_name FROM "user" WHERE name = ?"#,
+            vec![Value::String(user.to_string())],
+        )
+        .await
+    {
+        Ok(rows) => rows
+            .into_iter()
+            .next()
+            .and_then(|mut row| row.remove("full_name"))
+            .and_then(|value| value.as_str().map(String::from))
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| user.to_string()),
+        Err(_) => user.to_string(),
+    }
 }
 
 async fn extract_user_from_request(state: &AppState, headers: &HeaderMap) -> Option<String> {
@@ -3683,6 +3902,73 @@ mod tests {
             params.get("page"),
             Some(&"{\"name\":\"Build\",\"public\":1}".to_string())
         );
+    }
+
+    #[test]
+    fn test_standalone_page_target_maps_known_pages() {
+        assert_eq!(
+            standalone_page_target("/desk/ops-portal"),
+            Some("/audit_ready/ops-portal")
+        );
+        assert_eq!(
+            standalone_page_target("/desk/server-token-ui"),
+            Some("/kiff_logger/token-ui")
+        );
+        assert_eq!(standalone_page_target("/desk/not-a-page"), None);
+    }
+
+    #[test]
+    fn test_script_safe_json_escapes_html_delimiters() {
+        let value = serde_json::json!({
+            "content": "</script><script>alert(1)</script> & 'quote'"
+        });
+        let encoded = script_safe_json(&value);
+        assert!(!encoded.contains("</script>"));
+        assert!(encoded.contains("\\u003c"));
+        assert!(encoded.contains("\\u003e"));
+        assert!(encoded.contains("\\u0026"));
+
+        let decoded: Value = serde_json::from_str(&encoded).expect("valid JSON");
+        assert_eq!(
+            decoded.get("content").and_then(|v| v.as_str()),
+            Some("</script><script>alert(1)</script> & 'quote'")
+        );
+    }
+
+    #[tokio::test]
+    async fn test_user_full_name_reads_user_table_and_falls_back() {
+        let path = std::env::temp_dir().join(format!(
+            "anri_desk_user_{}_{}.db",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let pool = orm::DatabasePool::connect_sqlite(path.to_str().unwrap())
+            .await
+            .expect("connect test db");
+
+        // Missing table: fall back to the account name.
+        assert_eq!(user_full_name(&pool, "alice").await, "alice");
+
+        pool.execute_sql(
+            r#"CREATE TABLE "user" (name TEXT PRIMARY KEY, full_name TEXT)"#,
+            vec![],
+        )
+        .await
+        .unwrap();
+        pool.execute_sql(
+            r#"INSERT INTO "user" (name, full_name) VALUES ('alice', 'Alice Doe')"#,
+            vec![],
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(user_full_name(&pool, "alice").await, "Alice Doe");
+        assert_eq!(user_full_name(&pool, "bob").await, "bob");
+
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
