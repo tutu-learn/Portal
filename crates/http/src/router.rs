@@ -150,12 +150,9 @@ pub fn create_router() -> Router<AppState> {
             "/socket.io/",
             get(socketio::handle_get).post(socketio::handle_post),
         )
-        .nest_service("/assets/frappe/dist", ServeDir::new("crates/http/assets/frappe/dist"))
-        .nest_service("/assets/frappe/node_modules", ServeDir::new("apps/frappe/node_modules"))
         .nest_service("/assets/frappe", ServeDir::new("apps/frappe/frappe/public"))
         .route("/login", get(desk::serve_login))
-        // The bundled Frappe Desk JS only strips the /desk prefix. Redirect
-        // /app so the SPA sees a URL it can route correctly.
+        // Legacy links still point at /app; the custom desk lives at /desk.
         .route("/app", get(|| async { Redirect::temporary("/desk") }))
         .route(
             "/app/*path",
@@ -163,29 +160,10 @@ pub fn create_router() -> Router<AppState> {
                 Redirect::temporary(&format!("/desk/{}", *path))
             }),
         )
-        .route("/desk", get(desk::serve_desk_dispatch))
-        .route("/desk/*path", get(desk::serve_desk_dispatch))
-        // Escape hatch for reports / advanced Frappe Desk screens that the
-        // custom workspace UI does not implement yet.
-        .route(
-            "/desk-classic",
-            get(|| async { Redirect::temporary("/desk?classic=1") }),
-        )
-        .route(
-            "/desk-classic/*path",
-            get(|axum::extract::OriginalUri(uri): axum::extract::OriginalUri| async move {
-                let path = uri.path().trim_start_matches("/desk-classic");
-                Redirect::temporary(&format!("/desk{}?classic=1", path))
-            }),
-        )
-        .route("/thruster/:platform/:filename", get(thruster::serve_binary))
-        .fallback(desk::serve_custom_desk);
-
-    // crates/http/assets holds the dev/test SPA (index.html, app.js) — a
-    // development harness, not a production surface. Serve it from debug
-    // builds only; release builds get no blanket /assets mount at all.
-    #[cfg(debug_assertions)]
-    let router = router.nest_service("/assets", ServeDir::new("crates/http/assets"));
+        .route("/desk", get(desk::serve_custom_desk))
+        .route("/desk/*path", get(desk::serve_custom_desk))
+        .route("/", get(desk::serve_custom_desk))
+        .route("/thruster/:platform/:filename", get(thruster::serve_binary));
 
     // Baseline security headers on every response (off via
     // ANRI_SECURITY_HEADERS=off for proxy-managed deployments).

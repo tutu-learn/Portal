@@ -230,7 +230,6 @@ pub async fn run_with_config(
         rust_apps: rust_app_registry.clone(),
         logger: Arc::new(std::sync::OnceLock::new()),
         boot_cache: Arc::new(rust_apps_core::BootCache::new()),
-        asset_cache: Arc::new(rust_apps_core::AssetCache::default()),
         // No app-specific private-file rules in the bare runtime: private
         // downloads are refused until an app registers a gate.
         private_file_gate: None,

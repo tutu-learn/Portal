@@ -848,10 +848,8 @@
         renderListTable(doctype, rows);
       })
       .catch(function (error) {
-        var classic = '/desk-classic' + window.location.pathname.replace(/^\/desk/, '');
         document.getElementById('list-body').innerHTML =
-          '<div class="empty">Could not load ' + esc(doctype) + ': ' + esc(error.message) +
-          '<br><br><a class="btn ghost" href="' + esc(classic) + '">Open in classic desk</a></div>';
+          '<div class="empty">Could not load ' + esc(doctype) + ': ' + esc(error.message) + '</div>';
       });
   }
 
@@ -1226,9 +1224,7 @@
         }
       })
       .catch(function (error) {
-        var classic = '/desk-classic' + window.location.pathname.replace(/^\/desk/, '');
-        mainEl.innerHTML = '<div class="empty">Could not load the form: ' + esc(error.message) +
-          '<br><br><a class="btn ghost" href="' + esc(classic) + '">Open in classic desk</a></div>';
+        mainEl.innerHTML = '<div class="empty">Could not load the form: ' + esc(error.message) + '</div>';
       });
   }
 

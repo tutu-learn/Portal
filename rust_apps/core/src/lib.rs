@@ -8,37 +8,12 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use dashmap::DashMap;
 use serde_json::Value;
 use tracing::info;
-
-/// Cache for static Desk assets that change only on deploy.
-#[derive(Clone)]
-pub struct AssetCache {
-    /// Maps bundle name → hashed filename from assets.json, plus the file mtime
-    /// we saw when we last loaded it.
-    pub bundle_map: Arc<std::sync::RwLock<(HashMap<String, String>, SystemTime)>>,
-    /// Concatenated SVG icon sprites, plus the max mtime of the source files.
-    pub icon_sprites: Arc<std::sync::RwLock<(String, SystemTime)>>,
-}
-
-impl Default for AssetCache {
-    fn default() -> Self {
-        Self {
-            bundle_map: Arc::new(std::sync::RwLock::new((
-                HashMap::new(),
-                SystemTime::UNIX_EPOCH,
-            ))),
-            icon_sprites: Arc::new(std::sync::RwLock::new((
-                String::new(),
-                SystemTime::UNIX_EPOCH,
-            ))),
-        }
-    }
-}
 
 /// Cache for rendered Desk bootinfo JSON.
 #[derive(Clone, Default)]
@@ -113,8 +88,6 @@ pub struct AppState {
     pub logger: Arc<std::sync::OnceLock<log_engine::LogService>>,
     /// Cached Desk bootinfo JSON per user.
     pub boot_cache: Arc<BootCache>,
-    /// Cached static Desk assets (bundle map and icon sprites).
-    pub asset_cache: Arc<AssetCache>,
     /// Application hook that authorizes downloads from the framework's
     /// private file tree (`GET /private/files/*`). When `None`, private
     /// files are refused outright: any authenticated user could otherwise
@@ -720,7 +693,6 @@ impl orm::DocHookRunner for RustAppRegistry {
                             rust_apps: RustAppRegistry::default(),
                             logger: Arc::new(std::sync::OnceLock::new()),
                             boot_cache: Arc::new(BootCache::new()),
-                            asset_cache: Arc::new(AssetCache::default()),
                             private_file_gate: None,
                             login_limiter: Arc::new(LoginRateLimiter::from_env()),
                         });
