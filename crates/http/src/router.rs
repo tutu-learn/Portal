@@ -59,6 +59,7 @@ pub fn create_router() -> Router<AppState> {
         .route("/admin/users/list", get(admin_users::list))
         .route("/admin/users/roles", get(admin_users::roles))
         .route("/admin/users/create", post(admin_users::create))
+        .route("/admin/users/update", post(admin_users::update))
         .route("/admin/users/toggle", post(admin_users::toggle))
         .route("/admin/users/delete", post(admin_users::delete))
         .route("/api/method/upload_file", post(files::upload_file))

@@ -54,6 +54,7 @@
   .roles { display:flex; gap:4px; flex-wrap:wrap; max-width:320px; }
   .tag { display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px;
     background:#242b36; border:1px solid #333c4a; color:#c7d0e0; }
+  .tag.more { background:#2c3442; border-color:#465268; color:#aeb9cc; cursor:default; }
   .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; border:1px solid; }
   .pill.on { background:#1f3a28; color:#7ee787; border-color:#2d5a3c; }
   .pill.off { background:#3a1e1c; color:#ff9d96; border-color:#65312d; }
@@ -66,14 +67,30 @@
   .dlg-body { padding:22px; }
   .dlg-body h2 { margin:0 0 6px; font-size:18px; }
   .dlg-body .hint { color:var(--dim); margin:0 0 18px; font-size:13px; }
+  .dlg-body label, .dlg-body .hint { user-select:none; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
   .field { display:flex; flex-direction:column; gap:5px; margin-bottom:12px; }
   .field label { font-size:12px; color:var(--dim); }
   .field input, .field select { width:100%; }
-  .checks { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:6px 12px;
-    max-height:180px; overflow:auto; background:var(--panel2); border:1px solid var(--border);
-    border-radius:8px; padding:10px; }
-  .checks label { display:flex; align-items:center; gap:7px; font-size:13px; color:var(--text); }
+  .field-head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .field-head label { font-size:12px; color:var(--dim); }
+  .role-count { color:var(--dim); font-size:11px; }
+  .role-search { width:100%; min-height:34px; }
+  .checks { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:4px 10px;
+    max-height:190px; overflow:auto; background:var(--panel2); border:1px solid var(--border);
+    border-radius:8px; padding:8px; }
+  .checks label { display:grid; grid-template-columns:16px minmax(0, 1fr); align-items:center;
+    column-gap:9px; font-size:13px; color:var(--text);
+    padding:5px 6px; border-radius:5px; cursor:pointer; }
+  .checks label:hover { background:#2a3039; }
+  .checks label input[type=checkbox], .row-inline input[type=checkbox], #f-enabled {
+    width:16px; min-width:16px; height:16px; flex:0 0 16px; margin:0;
+    accent-color:var(--accent); }
+  .checks label input:disabled { cursor:default; }
+  .checks label input:disabled + span { color:var(--dim); }
+  .checks::-webkit-scrollbar { width:10px; }
+  .checks::-webkit-scrollbar-track { background:var(--panel2); }
+  .checks::-webkit-scrollbar-thumb { background:#3b4555; border-radius:5px; }
   .row-inline { display:flex; align-items:center; gap:8px; }
   .dlg-actions { display:flex; gap:10px; justify-content:flex-end; margin-top:18px; }
   .err-line { color:#ff9d96; font-size:13px; min-height:18px; margin-top:6px; }
@@ -133,8 +150,8 @@
 
 <dialog id="add-dialog">
   <form class="dlg-body" id="add-form">
-    <h2>Add user</h2>
-    <p class="hint">Creates a native User record, hashes the password into <span class="mono">__auth</span>, and assigns the selected roles.</p>
+    <h2 id="dialog-title">Add user</h2>
+    <p class="hint" id="dialog-hint">Creates a native User record, hashes the password into <span class="mono">__auth</span>, and assigns the selected roles.</p>
     <div class="grid2">
       <div class="field">
         <label for="f-first">First name</label>
@@ -150,7 +167,7 @@
       <input id="f-email" type="email" required autocomplete="off" placeholder="name@example.com">
     </div>
     <div class="field">
-      <label for="f-password">Initial password</label>
+      <label for="f-password" id="password-label">Initial password</label>
       <input id="f-password" type="password" required minlength="8" autocomplete="new-password">
     </div>
     <div class="grid2">
@@ -170,7 +187,11 @@
       </div>
     </div>
     <div class="field">
-      <label>Roles</label>
+      <div class="field-head">
+        <label>Roles</label>
+        <span class="role-count" id="role-count">0 selected</span>
+      </div>
+      <input id="role-search" class="role-search" type="search" placeholder="Filter roles…" autocomplete="off">
       <div class="checks" id="role-checks"></div>
     </div>
     <div class="err-line" id="add-error"></div>
@@ -208,6 +229,18 @@
   var confirmText = document.getElementById('confirm-text');
   var confirmOk = document.getElementById('confirm-ok');
   var addError = document.getElementById('add-error');
+  var roleChecksEl = document.getElementById('role-checks');
+  var roleSearchEl = document.getElementById('role-search');
+  var roleCountEl = document.getElementById('role-count');
+  var dialogTitle = document.getElementById('dialog-title');
+  var dialogHint = document.getElementById('dialog-hint');
+  var passwordLabel = document.getElementById('password-label');
+  var submitBtn = document.getElementById('add-submit');
+  var emailInput = document.getElementById('f-email');
+  var passwordInput = document.getElementById('f-password');
+  var enabledInput = document.getElementById('f-enabled');
+  var editingName = null;
+  var rolesLocked = false;
   var pendingAction = null;
 
   function esc(value) {
@@ -235,6 +268,20 @@
     return n || u.name;
   }
 
+  function rolesCell(roleList) {
+    var list = roleList || [];
+    if (!list.length) return '<span class="muted">—</span>';
+    var shown = list.slice(0, 4);
+    var rest = list.length - shown.length;
+    var html = shown.map(function (r) {
+      return '<span class="tag">' + esc(r) + '</span>';
+    }).join('');
+    if (rest > 0) {
+      html += '<span class="tag more" title="' + esc(list.join(', ')) + '">+' + rest + '</span>';
+    }
+    return '<div class="roles">' + html + '</div>';
+  }
+
   function render() {
     var q = searchEl.value.trim().toLowerCase();
     var visible = users.filter(function (u) {
@@ -259,20 +306,18 @@
 
     rowsEl.innerHTML = visible.map(function (u) {
       var name = esc(u.name);
-      var rolesHtml = (u.roles || []).map(function (r) {
-        return '<span class="tag">' + esc(r) + '</span>';
-      }).join('') || '<span class="muted">—</span>';
       var toggleLabel = u.enabled ? 'Disable' : 'Enable';
       var toggleClass = u.enabled ? 'btn small' : 'btn small primary';
       var disabled = u.protected ? ' disabled' : '';
       return '<tr>' +
         '<td class="name">' + esc(displayName(u)) + '<div class="muted mono">' + name + '</div></td>' +
         '<td class="mono">' + esc(u.email || '–') + '</td>' +
-        '<td><div class="roles">' + rolesHtml + '</div></td>' +
+        '<td>' + rolesCell(u.roles) + '</td>' +
         '<td><span class="pill ' + (u.enabled ? 'on' : 'off') + '">' + (u.enabled ? 'Enabled' : 'Disabled') + '</span></td>' +
         '<td class="mono">' + String(u.active_sessions || 0) + '</td>' +
         '<td class="mono">' + esc(fmtDate(u.creation)) + '</td>' +
         '<td><div class="actions">' +
+          '<button class="btn small" data-edit="' + name + '">Edit</button>' +
           '<button class="' + toggleClass + '" data-toggle="' + name + '" data-enabled="' + (u.enabled ? '0' : '1') + '"' + disabled + '>' +
             toggleLabel + '</button>' +
           '<button class="btn small danger" data-delete="' + name + '"' + disabled + '>Delete</button>' +
@@ -299,55 +344,136 @@
       });
   }
 
-  function loadRoles() {
+  function renderRoleChecks(selected) {
+    var selectedSet = {};
+    (selected || []).forEach(function (role) { selectedSet[role] = true; });
+    roleChecksEl.innerHTML = roles.map(function (role) {
+      var checked = selectedSet[role] ? ' checked' : '';
+      var disabled = rolesLocked ? ' disabled' : '';
+      return '<label class="role-option"><input type="checkbox" value="' + esc(role) + '"' + checked + disabled + '> <span>' + esc(role) + '</span></label>';
+    }).join('');
+    updateRoleCount();
+    filterRoleChecks();
+  }
+
+  function updateRoleCount() {
+    var count = roleChecksEl.querySelectorAll('input:checked').length;
+    roleCountEl.textContent = count + ' selected';
+  }
+
+  function filterRoleChecks() {
+    var q = (roleSearchEl.value || '').trim().toLowerCase();
+    Array.prototype.forEach.call(roleChecksEl.querySelectorAll('.role-option'), function (label) {
+      var role = label.querySelector('input').value.toLowerCase();
+      label.hidden = !!q && role.indexOf(q) === -1;
+    });
+  }
+
+  function loadRoles(selected) {
     return fetch('/admin/users/roles', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
       .then(function (r) { return r.json(); })
       .then(function (data) {
         roles = Array.isArray(data.message) ? data.message : [];
-        document.getElementById('role-checks').innerHTML = roles.map(function (role) {
-          var checked = role === 'Employee' ? ' checked' : '';
-          return '<label><input type="checkbox" value="' + esc(role) + '"' + checked + '> ' + esc(role) + '</label>';
-        }).join('');
+        var initial = selected;
+        if (!initial) {
+          initial = roles.indexOf('Employee') >= 0 ? ['Employee'] : [];
+        }
+        renderRoleChecks(initial);
       });
   }
 
+  function showDialog() {
+    if (typeof addDialog.showModal === 'function') addDialog.showModal();
+    else addDialog.setAttribute('open', '');
+  }
+
   function openAdd() {
-    document.getElementById('add-form').reset();
-    document.getElementById('f-enabled').checked = true;
+    editingName = null;
+    rolesLocked = false;
     addError.textContent = '';
+    document.getElementById('add-form').reset();
+    enabledInput.checked = true;
+    enabledInput.disabled = false;
+    emailInput.readOnly = false;
+    passwordInput.value = '';
+    passwordInput.required = true;
+    passwordLabel.textContent = 'Initial password';
+    dialogTitle.textContent = 'Add user';
+    dialogHint.innerHTML = 'Creates a native User record, hashes the password into <span class="mono">__auth</span>, and assigns the selected roles.';
+    submitBtn.textContent = 'Create user';
+    roleSearchEl.value = '';
     loadRoles().then(function () {
-      if (typeof addDialog.showModal === 'function') addDialog.showModal();
-      else addDialog.setAttribute('open', '');
+      showDialog();
       document.getElementById('f-first').focus();
     });
   }
 
+  function openEdit(user) {
+    editingName = user.name;
+    rolesLocked = !!user.protected;
+    addError.textContent = '';
+    document.getElementById('add-form').reset();
+    document.getElementById('f-first').value = user.first_name || '';
+    document.getElementById('f-last').value = user.last_name || '';
+    emailInput.value = user.email || user.name || '';
+    emailInput.readOnly = true;
+    passwordInput.value = '';
+    passwordInput.required = false;
+    passwordLabel.textContent = 'New password (leave blank to keep current)';
+    document.getElementById('f-type').value = user.user_type === 'Website User' ? 'Website User' : 'System User';
+    enabledInput.checked = !!user.enabled;
+    enabledInput.disabled = rolesLocked;
+    dialogTitle.textContent = 'Edit user';
+    dialogHint.innerHTML = 'Update the account details and roles for <span class="mono">' + esc(user.name) + '</span>.' +
+      (rolesLocked ? ' This built-in account cannot be disabled and its roles are locked.' : '');
+    submitBtn.textContent = 'Save changes';
+    roleSearchEl.value = '';
+    loadRoles(user.roles || []).then(function () {
+      showDialog();
+      document.getElementById('f-first').focus();
+    });
+  }
+
+  function closeDialog() {
+    addDialog.close();
+    editingName = null;
+    rolesLocked = false;
+  }
+
   function selectedRoles() {
     return Array.prototype.slice
-      .call(document.querySelectorAll('#role-checks input:checked'))
+      .call(roleChecksEl.querySelectorAll('input:checked'))
       .map(function (el) { return el.value; });
   }
 
-  function submitAdd(ev) {
+  function submitDialog(ev) {
     ev.preventDefault();
     addError.textContent = '';
+    var isEdit = !!editingName;
     var payload = {
       first_name: document.getElementById('f-first').value.trim(),
       last_name: document.getElementById('f-last').value.trim(),
-      email: document.getElementById('f-email').value.trim(),
-      password: document.getElementById('f-password').value,
+      email: emailInput.value.trim(),
       user_type: document.getElementById('f-type').value,
-      enabled: document.getElementById('f-enabled').checked,
+      enabled: enabledInput.checked,
       roles: selectedRoles()
     };
-    if (!payload.first_name) { addError.textContent = 'First name is required.'; return; }
-    if (!payload.email) { addError.textContent = 'Email is required.'; return; }
-    if (payload.password.length < 8) { addError.textContent = 'Password must be at least 8 characters.'; return; }
-    if (!payload.roles.length) { addError.textContent = 'Select at least one role.'; return; }
+    if (isEdit) {
+      payload.name = editingName;
+      if (passwordInput.value) payload.password = passwordInput.value;
+    } else {
+      payload.password = passwordInput.value;
+    }
 
-    var btn = document.getElementById('add-submit');
-    btn.disabled = true;
-    fetch('/admin/users/create', {
+    if (!payload.first_name) { addError.textContent = 'First name is required.'; return; }
+    if (!isEdit && !payload.email) { addError.textContent = 'Email is required.'; return; }
+    if (!isEdit && payload.password.length < 8) { addError.textContent = 'Password must be at least 8 characters.'; return; }
+    if (isEdit && payload.password && payload.password.length < 8) { addError.textContent = 'Password must be at least 8 characters.'; return; }
+    if (!rolesLocked && !payload.roles.length) { addError.textContent = 'Select at least one role.'; return; }
+
+    var url = isEdit ? '/admin/users/update' : '/admin/users/create';
+    submitBtn.disabled = true;
+    fetch(url, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
@@ -359,15 +485,15 @@
     })
       .then(function (r) { return r.json().then(function (b) { return { ok: r.ok, body: b }; }); })
       .then(function (res) {
-        if (!res.ok) throw new Error(res.body && res.body.error ? res.body.error : 'create failed');
-        addDialog.close();
-        setStatus('User created', 'ok');
+        if (!res.ok) throw new Error(res.body && res.body.error ? res.body.error : 'request failed');
+        closeDialog();
+        setStatus(isEdit ? 'User updated' : 'User created', 'ok');
         loadUsers();
       })
       .catch(function (e) {
         addError.textContent = e.message;
       })
-      .finally(function () { btn.disabled = false; });
+      .finally(function () { submitBtn.disabled = false; });
   }
 
   function confirmAction(title, text, action) {
@@ -439,7 +565,10 @@
   rowsEl.addEventListener('click', function (ev) {
     var el = ev.target.closest('button');
     if (!el) return;
-    if (el.dataset.toggle) {
+    if (el.dataset.edit) {
+      var user = users.filter(function (u) { return u.name === el.dataset.edit; })[0];
+      if (user) openEdit(user);
+    } else if (el.dataset.toggle) {
       toggleUser(el.dataset.toggle, el.dataset.enabled === '1');
     } else if (el.dataset.delete) {
       deleteUser(el.dataset.delete);
@@ -449,8 +578,14 @@
   document.getElementById('back').addEventListener('click', function () { location.href = '/desk'; });
   document.getElementById('refresh').addEventListener('click', loadUsers);
   document.getElementById('add').addEventListener('click', openAdd);
-  document.getElementById('add-cancel').addEventListener('click', function () { addDialog.close(); });
-  document.getElementById('add-form').addEventListener('submit', submitAdd);
+  document.getElementById('add-cancel').addEventListener('click', closeDialog);
+  document.getElementById('add-form').addEventListener('submit', submitDialog);
+  roleSearchEl.addEventListener('input', filterRoleChecks);
+  roleChecksEl.addEventListener('change', updateRoleCount);
+  addDialog.addEventListener('close', function () {
+    editingName = null;
+    rolesLocked = false;
+  });
   document.getElementById('confirm-cancel').addEventListener('click', function () {
     pendingAction = null;
     confirmDlg.close();

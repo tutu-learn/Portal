@@ -89,6 +89,17 @@ async fn revoke_and_clear(state: &AppState, pool: &DatabasePool, user: &str) {
     state.permissions.clear_roles_cache(user);
 }
 
+/// Remove unique identity columns this page never edits. Legacy user rows can
+/// hold empty strings in `username` / `mobile_no` / `api_key`; writing those
+/// values back on update can collide with another user's empty value under the
+/// table's unique indexes. Leaving the columns out preserves their stored
+/// values.
+fn strip_untouched_unique_fields(doc: &mut Document) {
+    for field in ["username", "mobile_no", "api_key"] {
+        doc.fields.remove(field);
+    }
+}
+
 /// Remove User child rows and the stored password hash. Parent deletion via
 /// `pool.delete_doc` does not cascade in this ORM, so the common child tables
 /// are cleaned explicitly. Missing tables are ignored.
@@ -387,6 +398,169 @@ pub async fn create(
     }
 }
 
+/// `POST /admin/users/update` — edit an existing user.
+///
+/// Body: `{ name, first_name, last_name?, user_type?, enabled?, roles?, password? }`
+///
+/// The account id (and therefore the email/login) is immutable here; changing
+/// it would require renaming the User document and every child/reference row.
+/// Built-in accounts can be renamed/reset but never disabled and their roles
+/// stay locked so the desk cannot be locked out.
+pub async fn update(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    crate::extract::AnyBody(body): crate::extract::AnyBody,
+) -> Response {
+    if !is_ui_request(&headers) {
+        return err(
+            StatusCode::FORBIDDEN,
+            "missing X-Requested-With: XMLHttpRequest",
+        );
+    }
+    let actor = match require_permission_manager(&state, &headers).await {
+        Ok(user) => user,
+        Err((status, body)) => return (status, body).into_response(),
+    };
+    let (site, pool) = match resolve_site_pool(&state, &headers) {
+        Some(sp) => sp,
+        None => return err(StatusCode::SERVICE_UNAVAILABLE, "no database pool"),
+    };
+
+    let name = match body
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(name) => name.to_string(),
+        None => return err(StatusCode::BAD_REQUEST, "name is required"),
+    };
+    let protected = PROTECTED_USERS.contains(&name.as_str());
+    let mut doc = match pool.get_doc("User", &name).await {
+        Ok(doc) => doc,
+        Err(_) => return err(StatusCode::NOT_FOUND, "user not found"),
+    };
+
+    let first_name = body
+        .get("first_name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("");
+    if first_name.is_empty() {
+        return err(StatusCode::BAD_REQUEST, "first_name is required");
+    }
+    let last_name = body
+        .get("last_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let user_type = match body.get("user_type").and_then(Value::as_str) {
+        Some("Website User") => "Website User".to_string(),
+        Some("System User") => "System User".to_string(),
+        _ => doc
+            .get_field("user_type")
+            .and_then(Value::as_str)
+            .unwrap_or("System User")
+            .to_string(),
+    };
+
+    let current_enabled = boolish(doc.get_field("enabled"), true);
+    let mut enabled = boolish(body.get("enabled"), current_enabled);
+    if protected {
+        enabled = true;
+    }
+    if !enabled && name == actor {
+        return err(
+            StatusCode::BAD_REQUEST,
+            "you cannot disable your own account",
+        );
+    }
+
+    if !protected {
+        if let Some(value) = body.get("roles") {
+            let Some(values) = value.as_array() else {
+                return err(StatusCode::BAD_REQUEST, "roles must be an array");
+            };
+            let mut selected_roles: Vec<String> = values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect();
+            selected_roles.sort();
+            selected_roles.dedup();
+            if selected_roles.is_empty() {
+                return err(StatusCode::BAD_REQUEST, "at least one role is required");
+            }
+            let available_roles = match role_names(&pool).await {
+                Ok(r) => r,
+                Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, e),
+            };
+            for role in &selected_roles {
+                if !available_roles.iter().any(|r| r == role) {
+                    return err(StatusCode::BAD_REQUEST, format!("unknown role: {}", role));
+                }
+            }
+            doc.set_field(
+                "roles",
+                Value::Array(
+                    selected_roles
+                        .iter()
+                        .map(|role| json!({ "role": role }))
+                        .collect(),
+                ),
+            );
+        }
+    }
+
+    doc.set_field("first_name", json!(first_name));
+    doc.set_field("last_name", json!(last_name));
+    doc.set_field("user_type", json!(user_type));
+    doc.set_field("enabled", json!(if enabled { 1 } else { 0 }));
+
+    if let Some(password) = body
+        .get("password")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        if password.len() < 8 {
+            return err(
+                StatusCode::BAD_REQUEST,
+                "password must be at least 8 characters",
+            );
+        }
+        doc.set_field("new_password", json!(password));
+        if let Err(e) = orm::password::process_password_fields_for_save(
+            &pool,
+            "User",
+            &name,
+            &site.config.encryption_key,
+            &mut doc.fields,
+        )
+        .await
+        {
+            return err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+        }
+    }
+
+    doc.modified = chrono::Utc::now();
+    strip_untouched_unique_fields(&mut doc);
+    match pool.save_doc(&doc).await {
+        Ok(_) => {
+            state.permissions.clear_roles_cache(&name);
+            if !enabled {
+                revoke_and_clear(&state, &pool, &name).await;
+            }
+            Json(json!({ "message": "user updated", "name": name })).into_response()
+        }
+        Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 /// `POST /admin/users/toggle` — enable or disable a user.
 ///
 /// Body: `{ name, enabled }`. Disabling revokes every live session.
@@ -436,6 +610,7 @@ pub async fn toggle(
     };
     doc.set_field("enabled", json!(if enabled { 1 } else { 0 }));
     doc.modified = chrono::Utc::now();
+    strip_untouched_unique_fields(&mut doc);
     match pool.save_doc(&doc).await {
         Ok(_) => {
             if enabled {
@@ -504,4 +679,30 @@ pub async fn delete(
     revoke_and_clear(&state, &pool, &name).await;
 
     Json(json!({ "message": "user deleted", "name": name })).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_untouched_unique_fields_keeps_editable_fields() {
+        let mut doc = Document::new("User", "user@example.com");
+        doc.set_field("username", "");
+        doc.set_field("mobile_no", "");
+        doc.set_field("api_key", "");
+        doc.set_field("first_name", "Test");
+        doc.set_field("enabled", 1);
+
+        strip_untouched_unique_fields(&mut doc);
+
+        assert!(!doc.fields.contains_key("username"));
+        assert!(!doc.fields.contains_key("mobile_no"));
+        assert!(!doc.fields.contains_key("api_key"));
+        assert_eq!(
+            doc.get_field("first_name").and_then(Value::as_str),
+            Some("Test")
+        );
+        assert_eq!(doc.get_field("enabled").and_then(Value::as_i64), Some(1));
+    }
 }
