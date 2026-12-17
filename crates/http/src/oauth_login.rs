@@ -31,6 +31,8 @@ struct ProviderConfig {
     client_secret: String,
     access_token_url: String,
     redirect_uri: String,
+    sign_ups: String,
+    user_id_property: String,
 }
 
 enum ProviderLookup<'a> {
@@ -219,55 +221,36 @@ async fn handle_provider_callback(
         );
     };
 
-    // Hand off to Python only for the User document lookup/create/save. This
-    // is the one step that needs Frappe's real DocType controller: hooks,
-    // permission-ignore flags, default role assignment, and welcome-mail
-    // suppression on first sign-up. `update_oauth_user` is not
-    // `@frappe.whitelist()`-decorated (it's an internal helper), so it goes
-    // through `call_trusted_method`, which — unlike the HTTP method
-    // dispatcher — is only ever invoked here with a fixed, Rust-authored
-    // method path, never a caller-supplied string.
-    let update_args = json!({
-        "user": email,
-        "data": claims,
-        "provider": provider_key,
-    });
-    let update_result = anri_core::call_trusted_method(
-        "frappe.utils.oauth.update_oauth_user",
-        &update_args,
-        Some(&email),
-    );
+    if let Err(e) = ensure_oauth_user(
+        &pool,
+        &site.config.encryption_key,
+        provider_key,
+        &provider,
+        &claims,
+        &email,
+    )
+    .await
+    {
+        return match e {
+            OAuthUserError::Disabled => error_page(
+                StatusCode::FORBIDDEN,
+                "Not Allowed",
+                &format!("User {email} is disabled"),
+            ),
+            OAuthUserError::SignupDisabled => error_page(
+                StatusCode::FORBIDDEN,
+                "Signup is Disabled",
+                "Sorry. Signup from Website is disabled.",
+            ),
+            OAuthUserError::Failed(msg) => {
+                warn!(error = %msg, provider = %provider_key, "native OAuth user update failed");
+                error_page(StatusCode::INTERNAL_SERVER_ERROR, "Login Failed", &msg)
+            }
+        };
+    }
 
     if let Err(e) = pool.commit().await {
         warn!(error = %e, provider = %provider_key, "failed to commit transaction after OAuth login");
-    }
-
-    match update_result {
-        Ok(result) => {
-            // `update_oauth_user` returns `False` (never raises) when the
-            // account is disabled, after already calling
-            // `frappe.respond_as_web_page`; there is no document to log into.
-            let message = result.get("message");
-            if matches!(message, Some(Value::Bool(false))) {
-                return error_page(
-                    StatusCode::FORBIDDEN,
-                    "Not Allowed",
-                    &format!("User {} is disabled", email),
-                );
-            }
-        }
-        Err(e) => {
-            let msg = e.to_string();
-            if msg.contains("SignupDisabledError") {
-                return error_page(
-                    StatusCode::FORBIDDEN,
-                    "Signup is Disabled",
-                    "Sorry. Signup from Website is disabled.",
-                );
-            }
-            warn!(error = %msg, provider = %provider_key, "update_oauth_user failed for OAuth login");
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Login Failed", &msg);
-        }
     }
 
     let store = session::SessionStore::new();
@@ -402,6 +385,8 @@ struct SocialLoginKeyRow {
     redirect_url: String,
     custom_base_url: bool,
     base_url: Option<String>,
+    sign_ups: String,
+    user_id_property: String,
 }
 
 async fn find_social_login_key(
@@ -409,7 +394,8 @@ async fn find_social_login_key(
     provider_slug: &str,
 ) -> error::Result<Option<SocialLoginKeyRow>> {
     let sql = r#"SELECT name, client_id, social_login_provider, authorize_url,
-                        access_token_url, redirect_url, custom_base_url, base_url
+                        access_token_url, redirect_url, custom_base_url, base_url,
+                        sign_ups, user_id_property
                  FROM "social_login_key"
                  WHERE enable_social_login = 1"#;
     let rows = pool.execute_sql(sql, vec![]).await?;
@@ -451,6 +437,14 @@ async fn find_social_login_key(
             base_url: r
                 .remove("base_url")
                 .and_then(|v| v.as_str().map(String::from)),
+            sign_ups: r
+                .remove("sign_ups")
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default(),
+            user_id_property: r
+                .remove("user_id_property")
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default(),
         })
         .collect();
 
@@ -488,6 +482,8 @@ fn clone_row(r: &SocialLoginKeyRow) -> SocialLoginKeyRow {
         redirect_url: r.redirect_url.clone(),
         custom_base_url: r.custom_base_url,
         base_url: r.base_url.clone(),
+        sign_ups: r.sign_ups.clone(),
+        user_id_property: r.user_id_property.clone(),
     }
 }
 
@@ -540,6 +536,8 @@ async fn load_provider_config(
         client_secret,
         access_token_url,
         redirect_uri,
+        sign_ups: row.sign_ups,
+        user_id_property: row.user_id_property,
     }))
 }
 
@@ -564,7 +562,8 @@ async fn load_custom_provider_config(
     encryption_key: &str,
 ) -> error::Result<Option<ProviderConfig>> {
     let sql = format!(
-        r#"SELECT name, client_id, access_token_url, redirect_url, custom_base_url, base_url
+        r#"SELECT name, client_id, access_token_url, redirect_url, custom_base_url, base_url,
+                  sign_ups, user_id_property
            FROM "social_login_key"
            WHERE name = {} AND enable_social_login = 1"#,
         pool.placeholder(1)
@@ -636,7 +635,187 @@ async fn load_custom_provider_config(
         client_secret,
         access_token_url,
         redirect_uri,
+        sign_ups: row
+            .get("sign_ups")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
+        user_id_property: row
+            .get("user_id_property")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string(),
     }))
+}
+
+enum OAuthUserError {
+    Disabled,
+    SignupDisabled,
+    Failed(String),
+}
+
+fn failed(msg: impl Into<String>) -> OAuthUserError {
+    OAuthUserError::Failed(msg.into())
+}
+
+fn signup_allowed(sign_ups: &str) -> bool {
+    !matches!(
+        sign_ups.trim().to_ascii_lowercase().as_str(),
+        "deny" | "0" | "false" | "no" | "off"
+    )
+}
+
+fn claim_string(claims: &Value, names: &[&str]) -> Option<String> {
+    for name in names {
+        let Some(value) = claims.get(*name) else {
+            continue;
+        };
+        if let Some(s) = value.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        } else if let Some(n) = value.as_i64() {
+            return Some(n.to_string());
+        }
+    }
+    None
+}
+
+/// Find or create the User document for an OAuth login entirely in Rust (no Python
+/// `frappe.utils.oauth.update_oauth_user` / `user.save()` call). Links the identity in the
+/// `user_social_login` child table; new sign-ups are only created when the provider's
+/// `sign_ups` setting allows it.
+async fn ensure_oauth_user(
+    pool: &orm::DatabasePool,
+    encryption_key: &str,
+    provider_key: &str,
+    provider: &ProviderConfig,
+    claims: &Value,
+    email: &str,
+) -> Result<(), OAuthUserError> {
+    let user_id_property = if provider_key == PROVIDER {
+        "sub"
+    } else {
+        let configured = provider.user_id_property.trim();
+        if configured.is_empty() {
+            "sub"
+        } else {
+            configured
+        }
+    };
+
+    let userid = claim_string(claims, &[user_id_property]).ok_or_else(|| {
+        failed(format!(
+            "OAuth provider did not return the '{user_id_property}' claim"
+        ))
+    })?;
+
+    let find_sql = format!(
+        r#"SELECT name FROM "user" WHERE name = {0} OR lower(email) = lower({0}) LIMIT 1"#,
+        pool.placeholder(1)
+    );
+    let rows = pool
+        .execute_sql(&find_sql, vec![Value::String(email.to_string())])
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+
+    let existing_name = rows
+        .into_iter()
+        .next()
+        .and_then(|mut row| row.remove("name"))
+        .and_then(|v| v.as_str().map(String::from));
+
+    if let Some(user_name) = existing_name {
+        let mut doc = pool
+            .get_doc("User", &user_name)
+            .await
+            .map_err(|e| failed(e.to_string()))?;
+
+        if !row_flag(doc.get_field("enabled")) {
+            return Err(OAuthUserError::Disabled);
+        }
+
+        let mut social_logins = doc
+            .get_field("social_logins")
+            .and_then(|v| v.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let already_linked = social_logins
+            .iter()
+            .any(|row| row.get("provider").and_then(|v| v.as_str()) == Some(provider_key));
+
+        if !already_linked {
+            social_logins.push(json!({
+                "provider": provider_key,
+                "userid": userid,
+            }));
+            doc.set_field("social_logins", Value::Array(social_logins));
+            doc.set_field("modified_by", email);
+            doc.modified = chrono::Utc::now();
+            pool.save_doc(&doc)
+                .await
+                .map_err(|e| failed(e.to_string()))?;
+        }
+
+        return Ok(());
+    }
+
+    if !signup_allowed(&provider.sign_ups) {
+        return Err(OAuthUserError::SignupDisabled);
+    }
+
+    let first_name = claim_string(claims, &["given_name", "first_name", "name", "login"])
+        .unwrap_or_else(|| email.split('@').next().unwrap_or(email).to_string());
+    let last_name = claim_string(claims, &["family_name", "last_name"]).unwrap_or_default();
+    let full_name = if last_name.is_empty() {
+        first_name.clone()
+    } else {
+        format!("{first_name} {last_name}")
+    };
+
+    let mut doc = orm::Document::new("User", email);
+    doc.owner = "Administrator".to_string();
+    doc.set_field("email", email);
+    doc.set_field("first_name", first_name);
+    doc.set_field("last_name", last_name);
+    doc.set_field("full_name", full_name);
+    doc.set_field("enabled", 1);
+    doc.set_field("user_type", "Website User");
+    doc.set_field("send_welcome_email", 0);
+    // Random password; OAuth users sign in through the provider, never this secret.
+    doc.set_field("new_password", uuid::Uuid::new_v4().simple().to_string());
+    doc.set_field(
+        "social_logins",
+        Value::Array(vec![json!({
+            "provider": provider_key,
+            "userid": userid,
+        })]),
+    );
+    if let Some(image) = claim_string(claims, &["picture", "avatar_url"]) {
+        doc.set_field("user_image", image);
+    }
+    if let Some(location) = claim_string(claims, &["location"]) {
+        doc.set_field("location", location);
+    }
+
+    orm::password::process_password_fields_for_save(
+        pool,
+        "User",
+        email,
+        encryption_key,
+        &mut doc.fields,
+    )
+    .await
+    .map_err(|e| failed(e.to_string()))?;
+
+    pool.insert_doc(&doc)
+        .await
+        .map_err(|e| failed(e.to_string()))?;
+    Ok(())
 }
 
 fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
@@ -712,6 +891,25 @@ mod tests {
         let state = decode_state("0cc7184fb6ab100b57d732a7e9c1a466")
             .expect("opaque token should be accepted");
         assert_eq!(state.redirect_to, None);
+    }
+
+    #[test]
+    fn signup_allowed_only_denies_deny() {
+        assert!(signup_allowed(""));
+        assert!(signup_allowed("Allow"));
+        assert!(!signup_allowed("Deny"));
+        assert!(!signup_allowed(" deny "));
+    }
+
+    #[test]
+    fn claim_string_falls_back_and_stringifies_numbers() {
+        let claims = json!({"given_name": "  ", "name": "Jane Doe", "sub": 42});
+        assert_eq!(
+            claim_string(&claims, &["given_name", "name"]).as_deref(),
+            Some("Jane Doe")
+        );
+        assert_eq!(claim_string(&claims, &["sub"]).as_deref(), Some("42"));
+        assert_eq!(claim_string(&claims, &["missing"]), None);
     }
 
     #[test]

@@ -21,7 +21,9 @@ async fn custom_oauth_callback_route_is_wired() {
             access_token_url TEXT,
             redirect_url TEXT,
             custom_base_url INTEGER NOT NULL DEFAULT 0,
-            base_url TEXT
+            base_url TEXT,
+            sign_ups TEXT,
+            user_id_property TEXT
         )"#,
         vec![],
     )
