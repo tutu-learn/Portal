@@ -15,6 +15,7 @@
 use crate::social_login::site_url_from_headers;
 use crate::AppState;
 use axum::{
+    extract::{Path, RawQuery, State},
     http::{header::SET_COOKIE, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
@@ -32,6 +33,38 @@ struct ProviderConfig {
     redirect_uri: String,
 }
 
+enum ProviderLookup<'a> {
+    Office365,
+    Named(&'a str),
+}
+
+/// Handle a GET to `/api/method/frappe.integrations.oauth2_logins.custom/:provider`.
+/// This is Frappe's default callback for a Social Login Key configured as Custom OAuth2.
+pub async fn handle_custom_callback(
+    State(state): State<AppState>,
+    Path(provider): Path<String>,
+    headers: HeaderMap,
+    RawQuery(raw_query): RawQuery,
+) -> Response {
+    let provider = provider.trim().to_string();
+    if provider.is_empty() {
+        return error_page(
+            StatusCode::BAD_REQUEST,
+            "Invalid Request",
+            "Missing OAuth provider",
+        );
+    }
+    let params = parse_query_params(raw_query.as_deref().unwrap_or(""));
+    handle_provider_callback(
+        &state,
+        &headers,
+        &params,
+        &provider,
+        ProviderLookup::Named(&provider),
+    )
+    .await
+}
+
 /// Handle a GET/POST to `/api/method/frappe.integrations.oauth2_logins.login_via_office365`.
 /// `params` is the same flattened query/body map `method_response` already
 /// builds for every `/api/method/*` call.
@@ -39,6 +72,27 @@ pub async fn handle_office365_callback(
     state: &AppState,
     headers: &HeaderMap,
     params: &HashMap<String, Value>,
+) -> Response {
+    handle_provider_callback(state, headers, params, PROVIDER, ProviderLookup::Office365).await
+}
+
+/// Turn a raw query string into a param map, treating a literal '+' as itself rather than a space
+/// (OAuth state/code values can contain base64 '+').
+fn parse_query_params(raw: &str) -> HashMap<String, Value> {
+    let escaped = raw.replace('+', "%2B");
+    serde_urlencoded::from_str::<HashMap<String, String>>(&escaped)
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| (k, Value::String(v)))
+        .collect()
+}
+
+async fn handle_provider_callback(
+    state: &AppState,
+    headers: &HeaderMap,
+    params: &HashMap<String, Value>,
+    provider_key: &str,
+    lookup: ProviderLookup<'_>,
 ) -> Response {
     let code = match params.get("code").and_then(|v| v.as_str()) {
         Some(c) if !c.is_empty() => c.to_string(),
@@ -80,27 +134,35 @@ pub async fn handle_office365_callback(
         }
     };
 
-    let provider = match load_provider_config(
-        &pool,
-        &site_url_from_headers(headers),
-        &site.config.encryption_key,
-    )
-    .await
-    {
+    let loaded = match lookup {
+        ProviderLookup::Office365 => {
+            load_provider_config(
+                &pool,
+                &site_url_from_headers(headers),
+                &site.config.encryption_key,
+            )
+            .await
+        }
+        ProviderLookup::Named(name) => {
+            load_custom_provider_config(&pool, headers, name, &site.config.encryption_key).await
+        }
+    };
+
+    let provider = match loaded {
         Ok(Some(p)) => p,
         Ok(None) => {
             return error_page(
                 StatusCode::NOT_FOUND,
                 "Not Found",
-                "Office 365 login is not configured for this site",
+                &format!("OAuth provider '{provider_key}' is not configured for this site"),
             )
         }
         Err(e) => {
-            warn!(error = %e, "failed to load Office 365 Social Login Key config");
+            warn!(error = %e, provider = %provider_key, "failed to load Social Login Key config");
             return error_page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Server Error",
-                "Failed to load Office 365 login configuration",
+                "Failed to load OAuth provider configuration",
             );
         }
     };
@@ -117,7 +179,7 @@ pub async fn handle_office365_callback(
     {
         Ok(v) => v,
         Err(e) => {
-            warn!(error = %e, "Office 365 token exchange failed");
+            warn!(error = %e, provider = %provider_key, "OAuth token exchange failed");
             return error_page(StatusCode::BAD_GATEWAY, "Login Failed", &e);
         }
     };
@@ -128,7 +190,7 @@ pub async fn handle_office365_callback(
             return error_page(
                 StatusCode::BAD_GATEWAY,
                 "Login Failed",
-                "Office 365 did not return an id_token",
+                "The OAuth provider did not return an id_token",
             )
         }
     };
@@ -136,7 +198,7 @@ pub async fn handle_office365_callback(
     let claims = match anri_core::oauth::decode_jwt_payload(id_token) {
         Ok(c) => c,
         Err(e) => {
-            warn!(error = %e, "failed to decode Office 365 id_token");
+            warn!(error = %e, provider = %provider_key, "failed to decode OAuth id_token");
             return error_page(StatusCode::BAD_GATEWAY, "Login Failed", &e);
         }
     };
@@ -168,7 +230,7 @@ pub async fn handle_office365_callback(
     let update_args = json!({
         "user": email,
         "data": claims,
-        "provider": PROVIDER,
+        "provider": provider_key,
     });
     let update_result = anri_core::call_trusted_method(
         "frappe.utils.oauth.update_oauth_user",
@@ -177,7 +239,7 @@ pub async fn handle_office365_callback(
     );
 
     if let Err(e) = pool.commit().await {
-        warn!(error = %e, "failed to commit transaction after Office 365 login");
+        warn!(error = %e, provider = %provider_key, "failed to commit transaction after OAuth login");
     }
 
     match update_result {
@@ -203,7 +265,7 @@ pub async fn handle_office365_callback(
                     "Sorry. Signup from Website is disabled.",
                 );
             }
-            warn!(error = %msg, "update_oauth_user failed for Office 365 login");
+            warn!(error = %msg, provider = %provider_key, "update_oauth_user failed for OAuth login");
             return error_page(StatusCode::INTERNAL_SERVER_ERROR, "Login Failed", &msg);
         }
     }
@@ -215,7 +277,7 @@ pub async fn handle_office365_callback(
     {
         Ok(s) => s,
         Err(e) => {
-            warn!(error = %e, "failed to create session after Office 365 login");
+            warn!(error = %e, provider = %provider_key, "failed to create session after OAuth login");
             return error_page(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Login Failed",
@@ -481,6 +543,102 @@ async fn load_provider_config(
     }))
 }
 
+fn row_flag(value: Option<&Value>) -> bool {
+    match value {
+        Some(Value::Bool(v)) => *v,
+        Some(Value::Number(n)) => n.as_i64().map(|n| n != 0).unwrap_or(false),
+        Some(Value::String(s)) => matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        _ => false,
+    }
+}
+
+/// Load an enabled Social Login Key by its document name (the `:provider` path segment used by
+/// Frappe's `/api/method/frappe.integrations.oauth2_logins.custom/<provider>` callback).
+async fn load_custom_provider_config(
+    pool: &orm::DatabasePool,
+    headers: &HeaderMap,
+    provider_name: &str,
+    encryption_key: &str,
+) -> error::Result<Option<ProviderConfig>> {
+    let sql = format!(
+        r#"SELECT name, client_id, access_token_url, redirect_url, custom_base_url, base_url
+           FROM "social_login_key"
+           WHERE name = {} AND enable_social_login = 1"#,
+        pool.placeholder(1)
+    );
+    let rows = pool
+        .execute_sql(&sql, vec![Value::String(provider_name.to_string())])
+        .await?;
+    let Some(mut row) = rows.into_iter().next() else {
+        return Ok(None);
+    };
+
+    let Some(doc_name) = row.get("name").and_then(|v| v.as_str()).map(String::from) else {
+        return Ok(None);
+    };
+    let Some(client_id) = row
+        .get("client_id")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+    else {
+        return Ok(None);
+    };
+    let Some(access_token_url) = row
+        .remove("access_token_url")
+        .and_then(|v| v.as_str().map(String::from))
+    else {
+        return Ok(None);
+    };
+    let Some(redirect_url) = row
+        .remove("redirect_url")
+        .and_then(|v| v.as_str().map(String::from))
+    else {
+        return Ok(None);
+    };
+    if access_token_url.trim().is_empty() || redirect_url.trim().is_empty() {
+        return Ok(None);
+    }
+
+    let access_token_url = if row_flag(row.get("custom_base_url")) {
+        match row.get("base_url").and_then(|v| v.as_str()) {
+            Some(base) => crate::social_login::build_oauth_url(base, &access_token_url),
+            None => access_token_url,
+        }
+    } else {
+        access_token_url
+    };
+
+    let site_url = site_url_from_headers(headers);
+    let redirect_uri =
+        if redirect_url.starts_with("http://") || redirect_url.starts_with("https://") {
+            redirect_url
+        } else {
+            format!("{}{}", site_url.trim_end_matches('/'), redirect_url)
+        };
+
+    let client_secret = orm::password::get_decrypted_password(
+        pool,
+        "Social Login Key",
+        &doc_name,
+        "client_secret",
+        encryption_key,
+    )
+    .await?
+    .unwrap_or_default();
+
+    Ok(Some(ProviderConfig {
+        client_id,
+        client_secret,
+        access_token_url,
+        redirect_uri,
+    }))
+}
+
 fn error_page(status: StatusCode, title: &str, message: &str) -> Response {
     (
         status,
@@ -554,6 +712,13 @@ mod tests {
         let state = decode_state("0cc7184fb6ab100b57d732a7e9c1a466")
             .expect("opaque token should be accepted");
         assert_eq!(state.redirect_to, None);
+    }
+
+    #[test]
+    fn parse_query_params_preserves_plus_and_decodes_state() {
+        let params = parse_query_params("code=a+b&state=abc%3D%3D");
+        assert_eq!(params.get("code").and_then(|v| v.as_str()), Some("a+b"));
+        assert_eq!(params.get("state").and_then(|v| v.as_str()), Some("abc=="));
     }
 
     #[test]

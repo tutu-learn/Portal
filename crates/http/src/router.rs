@@ -151,6 +151,12 @@ pub fn create_router() -> Router<AppState> {
             "/api/method/thruster.upload_chunk",
             post(thruster::upload_binary_chunk).layer(DefaultBodyLimit::max(20 * 1024 * 1024)),
         )
+        // Frappe's Custom OAuth2 callback has the provider as an extra path segment:
+        // /api/method/frappe.integrations.oauth2_logins.custom/<provider>.
+        .route(
+            "/api/method/frappe.integrations.oauth2_logins.custom/:provider",
+            get(crate::oauth_login::handle_custom_callback),
+        )
         .route(
             "/api/method/:method",
             get(api::call_method_get).post(api::call_method),
